@@ -46,6 +46,8 @@ const MIN_SPRINT_STAMINA = 10.0
 @onready var camera = $Camera3D
 @onready var collision_shape = $CollisionShape3D
 @onready var stamina_bar = $Camera3D/UI/StaminaBar
+@onready var weapons = []
+@onready var current_weapon_index = 0
 
 var is_crouching = false
 var is_prone = false
@@ -62,6 +64,26 @@ var time_since_last_jump = 0.0
 func _ready():
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
+	# Initialize weapons array (will be populated from scene)
+	# Weapon slots: 0 = Primary 1, 1 = Primary 2, 2 = Secondary, 3 = Melee
+	for i in range(4):
+		weapons.append(null)
+
+	# Get weapon nodes from camera
+	var weapon_nodes = camera.get_children()
+	for weapon in weapon_nodes:
+		if weapon.name == "Weapon":  # AK in slot 0
+			weapons[0] = weapon
+		elif weapon.name == "Weapon2":  # Second AK in slot 1
+			weapons[1] = weapon
+		elif weapon.name == "Pistol":  # Pistol in slot 2
+			weapons[2] = weapon
+		elif weapon.name == "Knife":  # Knife in slot 3
+			weapons[3] = weapon
+
+	# Show first weapon
+	switch_weapon(0)
+
 func _input(event):
 	if event is InputEventMouseMotion:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
@@ -70,6 +92,16 @@ func _input(event):
 
 	if event.is_action_pressed("ui_cancel"):
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+	# Weapon switching
+	if event.is_action_pressed("weapon_1"):
+		switch_weapon(0)
+	elif event.is_action_pressed("weapon_2"):
+		switch_weapon(1)
+	elif event.is_action_pressed("weapon_3"):
+		switch_weapon(2)
+	elif event.is_action_pressed("weapon_4"):
+		switch_weapon(3)
 
 func _physics_process(delta):
 	if not is_on_floor():
@@ -254,3 +286,30 @@ func check_ceiling() -> bool:
 	query.exclude = [self]
 	var result = space_state.intersect_ray(query)
 	return result.size() > 0
+
+func get_base_fov() -> float:
+	if is_tactical_sprinting:
+		return TACTICAL_SPRINT_FOV
+	elif is_sliding:
+		return SLIDE_FOV
+	elif is_sprinting:
+		return SPRINT_FOV
+	else:
+		return NORMAL_FOV
+
+func switch_weapon(weapon_index: int):
+	# Check if weapon exists in that slot
+	if weapon_index < 0 or weapon_index >= weapons.size():
+		return
+
+	if weapons[weapon_index] == null:
+		return
+
+	# Hide current weapon
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null:
+			weapons[current_weapon_index].visible = false
+
+	# Show new weapon
+	current_weapon_index = weapon_index
+	weapons[current_weapon_index].visible = true

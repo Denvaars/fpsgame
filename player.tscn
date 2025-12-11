@@ -1,6 +1,9 @@
-[gd_scene load_steps=3 format=3 uid="uid://c5qywbxnf72gf"]
+[gd_scene load_steps=6 format=3 uid="uid://c5qywbxnf72gf"]
 
 [ext_resource type="Script" uid="uid://8et27umeberh" path="res://player.gd" id="1_player"]
+[ext_resource type="PackedScene" uid="uid://weapon_ak" path="res://weapon.tscn" id="2_weapon"]
+[ext_resource type="PackedScene" uid="uid://pistol_glock" path="res://pistol.tscn" id="3_pistol"]
+[ext_resource type="PackedScene" uid="uid://knife_melee" path="res://knife.tscn" id="4_knife"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1"]
 
@@ -27,6 +30,39 @@ grow_vertical = 0
 step = 0.1
 value = 100.0
 show_percentage = false
+
+[node name="WeaponHUD" type="VBoxContainer" parent="Camera3D/UI"]
+anchors_preset = 3
+anchor_left = 1.0
+anchor_top = 1.0
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = -200.0
+offset_top = -80.0
+offset_right = -20.0
+offset_bottom = -20.0
+grow_horizontal = 0
+grow_vertical = 0
+
+[node name="WeaponName" type="Label" parent="Camera3D/UI/WeaponHUD"]
+layout_mode = 2
+text = "AK-47"
+horizontal_alignment = 2
+vertical_alignment = 2
+
+[node name="AmmoCount" type="Label" parent="Camera3D/UI/WeaponHUD"]
+layout_mode = 2
+text = "30 / 30"
+horizontal_alignment = 2
+vertical_alignment = 2
+
+[node name="Weapon" parent="Camera3D" instance=ExtResource("2_weapon")]
+
+[node name="Weapon2" parent="Camera3D" instance=ExtResource("2_weapon")]
+
+[node name="Pistol" parent="Camera3D" instance=ExtResource("3_pistol")]
+
+[node name="Knife" parent="Camera3D" instance=ExtResource("4_knife")]
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("CapsuleShape3D_1")

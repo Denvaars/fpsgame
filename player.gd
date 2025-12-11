@@ -23,7 +23,10 @@ const CROUCH_CAMERA_Y = 0.1
 const PRONE_CAMERA_Y = -0.2
 const CROUCH_TRANSITION_SPEED = 10.0
 const PRONE_TRANSITION_SPEED = 3.0
-const PRONE_SPEED = 1.0
+const PRONE_SPEED = 1.5
+
+const DIVE_FORWARD_SPEED = 8.0
+const DIVE_UP_SPEED = 5.0
 
 const SLIDE_SPEED_THRESHOLD = 6.0
 const SLIDE_FRICTION = 4.0
@@ -47,6 +50,7 @@ const MIN_SPRINT_STAMINA = 10.0
 var is_crouching = false
 var is_prone = false
 var is_sliding = false
+var is_diving = false
 var is_sprinting = false
 var is_tactical_sprinting = false
 var can_tactical_sprint = true
@@ -74,9 +78,15 @@ func _physics_process(delta):
 			applied_gravity *= FALL_GRAVITY_MULTIPLIER
 		velocity.y -= applied_gravity * delta
 
+	# Handle landing from dolphin dive
+	if is_diving and is_on_floor():
+		is_diving = false
+		is_prone = true
+		is_crouching = false
+
 	handle_crouch(delta)
 
-	var wants_to_sprint = Input.is_action_pressed("sprint") and Input.is_action_pressed("move_forward") and not is_crouching and not is_sliding and not is_prone and is_on_floor()
+	var wants_to_sprint = Input.is_action_pressed("sprint") and Input.is_action_pressed("move_forward") and not is_crouching and not is_sliding and not is_prone and not is_diving and is_on_floor()
 
 	if Input.is_action_just_pressed("sprint"):
 		can_tactical_sprint = true
@@ -120,7 +130,7 @@ func _physics_process(delta):
 	if time_since_last_jump >= JUMP_RECOVERY_TIME:
 		consecutive_jumps = 0
 
-	if Input.is_action_pressed("jump") and is_on_floor() and not is_crouching and not is_prone:
+	if Input.is_action_pressed("jump") and is_on_floor() and not is_crouching and not is_prone and not is_diving:
 		if is_sliding:
 			is_sliding = false
 
@@ -183,6 +193,15 @@ func handle_crouch(delta):
 				is_crouching = false
 			else:
 				is_crouching = true
+		elif is_sprinting:
+			# Dolphin dive
+			is_diving = true
+			is_sprinting = false
+			is_tactical_sprinting = false
+			var dive_direction = -transform.basis.z
+			velocity.x = dive_direction.x * DIVE_FORWARD_SPEED
+			velocity.z = dive_direction.z * DIVE_FORWARD_SPEED
+			velocity.y = DIVE_UP_SPEED
 		else:
 			is_prone = true
 			is_crouching = false
@@ -213,7 +232,7 @@ func handle_crouch(delta):
 
 	var target_height = NORMAL_HEIGHT
 	var target_camera_y = NORMAL_CAMERA_Y
-	if is_prone:
+	if is_prone or is_diving:
 		target_height = PRONE_HEIGHT
 		target_camera_y = PRONE_CAMERA_Y
 	elif is_crouching or is_sliding:

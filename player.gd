@@ -49,6 +49,10 @@ const MIN_SPRINT_STAMINA = 10.0
 @onready var pickup_area = $PickupArea
 @onready var inventory_panel = $Camera3D/UI/InventoryPanel
 @onready var crosshair = $Camera3D/UI/Crosshair
+@onready var crosshair_top = $Camera3D/UI/Crosshair/Top
+@onready var crosshair_bottom = $Camera3D/UI/Crosshair/Bottom
+@onready var crosshair_left = $Camera3D/UI/Crosshair/Left
+@onready var crosshair_right = $Camera3D/UI/Crosshair/Right
 @onready var pickup_raycast = $Camera3D/PickupRaycast
 @onready var weapons = []
 @onready var current_weapon_index = 0
@@ -154,11 +158,23 @@ func _physics_process(delta):
 
 	if wants_to_sprint:
 		is_sprinting = true
-		if stamina >= MIN_SPRINT_STAMINA and can_tactical_sprint:
+		# Check if current weapon is reloading
+		var is_reloading = false
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			if current_weapon.get("is_reloading") != null:
+				is_reloading = current_weapon.is_reloading
+
+		# Can only tactical sprint if not reloading
+		if stamina >= MIN_SPRINT_STAMINA and can_tactical_sprint and not is_reloading:
 			is_tactical_sprinting = true
 		else:
 			is_tactical_sprinting = false
-			can_tactical_sprint = false
+			if is_reloading:
+				# Allow normal sprint while reloading, but not tactical sprint
+				pass
+			else:
+				can_tactical_sprint = false
 	else:
 		is_sprinting = false
 		is_tactical_sprinting = false
@@ -244,23 +260,38 @@ func _physics_process(delta):
 
 	move_and_slide()
 
-	# Update crosshair size based on what player is looking at
-	if crosshair and pickup_raycast:
-		var target_size = 2.0  # Default small size
+	# Update crosshair based on weapon spread
+	if crosshair_top and crosshair_bottom and crosshair_left and crosshair_right:
+		var gap = 2.0  # Base gap from center
+		var line_length = 8.0  # Length of each line
 
-		# Check if looking directly at a weapon pickup
-		if pickup_raycast.is_colliding():
-			var collider = pickup_raycast.get_collider()
-			if collider and (collider.is_in_group("weapon_pickup") or collider.has_method("get_weapon_type")):
-				target_size = 6.0  # Bigger size when looking at pickup
+		# Get current weapon's total spread (including movement) and scale it for visibility
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			if current_weapon.has_method("get_total_spread"):
+				var weapon_spread = current_weapon.get_total_spread()
+				# Scale spread to pixels (spread is in radians, multiply by large factor for visibility)
+				gap += weapon_spread * 500.0  # Adjust multiplier to taste
 
-		# Smooth interpolation for crosshair size
-		var current_size = (crosshair.offset_right - crosshair.offset_left) / 2.0
-		var new_size = lerp(current_size, target_size, 15.0 * delta)
-		crosshair.offset_left = -new_size
-		crosshair.offset_top = -new_size
-		crosshair.offset_right = new_size
-		crosshair.offset_bottom = new_size
+		# Update crosshair line positions with smooth interpolation
+		var current_top_gap = -crosshair_top.offset_bottom
+		var new_gap = lerp(current_top_gap, gap, 20.0 * delta)
+
+		# Top line
+		crosshair_top.offset_top = -(new_gap + line_length)
+		crosshair_top.offset_bottom = -new_gap
+
+		# Bottom line
+		crosshair_bottom.offset_top = new_gap
+		crosshair_bottom.offset_bottom = new_gap + line_length
+
+		# Left line
+		crosshair_left.offset_left = -(new_gap + line_length)
+		crosshair_left.offset_right = -new_gap
+
+		# Right line
+		crosshair_right.offset_left = new_gap
+		crosshair_right.offset_right = new_gap + line_length
 
 func handle_crouch(delta):
 	var horizontal_speed = Vector3(velocity.x, 0, velocity.z).length()
@@ -299,7 +330,11 @@ func handle_crouch(delta):
 			if Input.is_action_pressed("crouch"):
 				is_crouching = true
 			else:
-				is_crouching = false
+				# Check if there's a ceiling - if so, stay crouched
+				if check_ceiling():
+					is_crouching = true
+				else:
+					is_crouching = false
 
 	if Input.is_action_just_released("crouch") and not is_sliding and not is_prone:
 		if not check_ceiling():

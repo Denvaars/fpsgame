@@ -28,6 +28,12 @@ const RECOIL_HORIZONTAL_MAX = 0.03
 const RECOIL_SMOOTHING = 20.0  # How fast recoil applies
 const RECOIL_RECOVERY_SPEED = 3.0  # Gentle recovery (won't fight player control)
 
+# Bullet spread system
+const MOVE_SPREAD_STRENGTH = 0.01  # How much movement affects spread
+const DURATION_SPREAD_STRENGTH = 0.003  # How much each shot adds to spread
+const MAX_SPREAD = 0.15  # Maximum spread angle in radians
+const SPREAD_RECOVERY_RATE = 0.3  # How fast spread recovers per second
+
 @onready var camera = get_parent()
 @onready var raycast = $RayCast3D
 @onready var muzzle_flash = $MuzzleFlash
@@ -51,6 +57,10 @@ var recoil_current_y = 0.0
 var original_camera_x = 0.0
 var original_camera_y = 0.0
 var has_fired = false  # Track if we've shot since last reset
+var total_recoil_applied = 0.0  # Total upward recoil applied during shooting
+
+# Bullet spread tracking
+var current_spread = 0.0  # Current spread accumulation from shooting
 
 func _ready():
 	raycast.target_position = Vector3(0, 0, -SHOOT_RANGE)
@@ -84,8 +94,12 @@ func _process(delta):
 		is_reloading = true
 		reload_timer = 0.0
 
-	# Handle ADS
-	is_aiming = Input.is_action_pressed("aim") and not is_reloading
+	# Handle ADS (can't aim while sprinting)
+	var is_player_sprinting = false
+	if player_node:
+		is_player_sprinting = (player_node.get("is_sprinting") and player_node.is_sprinting) or (player_node.get("is_tactical_sprinting") and player_node.is_tactical_sprinting)
+
+	is_aiming = Input.is_action_pressed("aim") and not is_reloading and not is_player_sprinting
 
 	# Get player movement state for animations
 	var target_pos = HIP_POSITION
@@ -120,8 +134,8 @@ func _process(delta):
 			var base_fov = player.get_base_fov()
 			camera.fov = lerp(camera.fov, target_fov if is_aiming else base_fov, ADS_TRANSITION_SPEED * delta)
 
-	# Handle shooting
-	var is_shooting = Input.is_action_pressed("shoot") and can_shoot and not is_reloading
+	# Handle shooting (can't shoot while sprinting)
+	var is_shooting = Input.is_action_pressed("shoot") and can_shoot and not is_reloading and not is_player_sprinting
 	if is_shooting:
 		shoot()
 
@@ -142,30 +156,34 @@ func _process(delta):
 	if player_node:
 		player_node.rotation.y += delta_y
 
-	# Smart recovery - only recover back to original position
+	# Smart recovery - recover only the recoil amount minus player control
 	if not is_shooting:
 		if has_fired:
-			# Calculate how far we are from original position
-			var offset_x = camera.rotation.x - original_camera_x
-			var offset_y = 0.0
-			if player_node:
-				offset_y = player_node.rotation.y - original_camera_y
+			# Calculate where camera would be with only recoil (no player input)
+			var recoiled_position = original_camera_x + total_recoil_applied
+			var current_position = camera.rotation.x
 
-			# Only recover if still displaced from original (camera still above/offset)
-			if offset_x > 0.001:  # Camera is above original position
-				# Decay target to bring camera down
-				recoil_target_x *= (1.0 - RECOIL_RECOVERY_SPEED * delta)
-			else:
-				# At or below original - stop recovery
-				recoil_target_x = 0.0
-				recoil_current_x = 0.0
-				has_fired = false  # Reset for next burst
+			# Only track downward pulls - ignore upward movement
+			# If current is above recoiled, player_pulled_down = 0 (they looked up, don't count it)
+			# If current is below recoiled, player_pulled_down = how much they pulled down
+			var player_pulled_down = max(0.0, recoiled_position - current_position)
 
-			if abs(offset_y) > 0.001:  # Camera is offset horizontally
-				recoil_target_y *= (1.0 - RECOIL_RECOVERY_SPEED * delta)
+			# Recovery amount = total recoil - how much player already controlled
+			var recovery_needed = total_recoil_applied - player_pulled_down
+
+			# Only recover if there's recoil left to recover (positive value)
+			if recovery_needed > 0.001:
+				# Apply recovery toward original position
+				var recovery_amount = -recovery_needed * RECOIL_RECOVERY_SPEED * delta
+				camera.rotation.x += recovery_amount
 			else:
-				recoil_target_y = 0.0
-				recoil_current_y = 0.0
+				# No recovery needed, reset
+				has_fired = false
+				total_recoil_applied = 0.0
+
+	# Spread recovery when not shooting
+	if not is_shooting and current_spread > 0.0:
+		current_spread = max(0.0, current_spread - SPREAD_RECOVERY_RATE * delta)
 
 	# Update HUD
 	if ammo_count_label:
@@ -191,6 +209,7 @@ func shoot():
 	if not has_fired:
 		has_fired = true
 		original_camera_x = camera.rotation.x
+		total_recoil_applied = 0.0
 		var player_node = camera.get_parent()
 		if player_node:
 			original_camera_y = player_node.rotation.y
@@ -203,6 +222,9 @@ func shoot():
 	recoil_target_x += kick_vertical
 	recoil_target_y += kick_horizontal
 
+	# Track total recoil applied
+	total_recoil_applied += kick_vertical
+
 	# Show muzzle flash briefly
 	if muzzle_flash:
 		muzzle_flash.visible = true
@@ -210,12 +232,68 @@ func shoot():
 		if muzzle_flash:
 			muzzle_flash.visible = false
 
-	# Raycast for hit detection
-	raycast.force_raycast_update()
-	if raycast.is_colliding():
-		var hit_point = raycast.get_collision_point()
-		var hit_normal = raycast.get_collision_normal()
-		var collider = raycast.get_collider()
+	# Calculate bullet spread
+	var player_node = camera.get_parent()
+	var total_spread = current_spread
+
+	# Add movement-based spread
+	if player_node:
+		var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
+		total_spread += horizontal_velocity * MOVE_SPREAD_STRENGTH
+
+	# Cap spread at maximum
+	total_spread = min(total_spread, MAX_SPREAD)
+
+	# Apply random spread to shooting direction
+	var spread_x = randf_range(-total_spread, total_spread)
+	var spread_y = randf_range(-total_spread, total_spread)
+
+	# Raycast from camera (player's eyes) with spread applied
+	var space_state = get_world_3d().direct_space_state
+	var camera_pos = camera.global_position
+	var camera_forward = -camera.global_transform.basis.z
+	var camera_right = camera.global_transform.basis.x
+	var camera_up = camera.global_transform.basis.y
+
+	# Apply spread offset to direction
+	var spread_direction = (camera_forward + camera_right * spread_x + camera_up * spread_y).normalized()
+	var ray_end = camera_pos + spread_direction * SHOOT_RANGE
+
+	var query = PhysicsRayQueryParameters3D.create(camera_pos, ray_end)
+	var result = space_state.intersect_ray(query)
+
+	# Accumulate spread from continuous shooting
+	current_spread = min(current_spread + DURATION_SPREAD_STRENGTH, MAX_SPREAD)
+
+	if result:
+		var hit_point = result.position
+		var hit_normal = result.normal
+		var collider = result.collider
 
 		# TODO: Apply damage to collider if it has health
 		print("Hit: ", collider.name, " at ", hit_point)
+
+		# Create bullet hole at impact point
+		var bullet_hole = MeshInstance3D.new()
+		var sphere_mesh = SphereMesh.new()
+		sphere_mesh.radius = 0.05  # 0.1 diameter (10cm)
+		sphere_mesh.height = 0.1
+		bullet_hole.mesh = sphere_mesh
+
+		# Add to scene root
+		get_tree().root.add_child(bullet_hole)
+
+		# Position at hit point, slightly offset along normal to prevent z-fighting
+		bullet_hole.global_position = hit_point + hit_normal * 0.01
+
+func get_total_spread() -> float:
+	# Calculate total spread including movement for crosshair display
+	var player_node = camera.get_parent()
+	var total_spread = current_spread
+
+	# Add movement-based spread
+	if player_node:
+		var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
+		total_spread += horizontal_velocity * MOVE_SPREAD_STRENGTH
+
+	return min(total_spread, MAX_SPREAD)

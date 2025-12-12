@@ -1,0 +1,39 @@
+[gd_scene load_steps=3 format=3 uid="uid://sniper_awp"]
+
+[ext_resource type="Script" path="res://sniper.gd" id="1_sniper"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_body"]
+size = Vector3(0.1, 0.1, 1.2)
+
+[node name="Sniper" type="Node3D"]
+script = ExtResource("1_sniper")
+
+[node name="RayCast3D" type="RayCast3D" parent="."]
+enabled = true
+target_position = Vector3(0, 0, -2000)
+collision_mask = 1
+
+[node name="WeaponModel" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.4)
+mesh = SubResource("BoxMesh_body")
+
+[node name="Scope" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.6, 0, 0, 0, 0.6, 0, 0, 0, 0.8, 0, 0.08, -0.3)
+mesh = SubResource("BoxMesh_body")
+
+[node name="Barrel" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 2.5, 0, 0, -1.3)
+mesh = SubResource("BoxMesh_body")
+
+[node name="Stock" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.7, 0, 0, 0, 0.7, 0, 0, 0, 0.6, 0, -0.05, 0.3)
+mesh = SubResource("BoxMesh_body")
+
+[node name="MuzzleFlash" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -2.5)
+light_color = Color(1, 0.9, 0.5, 1)
+light_energy = 5.0
+omni_range = 8.0
+visible = false

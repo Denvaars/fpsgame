@@ -1,0 +1,35 @@
+[gd_scene load_steps=3 format=3 uid="uid://ar15_rifle"]
+
+[ext_resource type="Script" path="res://ar15.gd" id="1_ar15"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_body"]
+size = Vector3(0.08, 0.08, 0.7)
+
+[node name="AR15" type="Node3D"]
+script = ExtResource("1_ar15")
+
+[node name="RayCast3D" type="RayCast3D" parent="."]
+enabled = true
+target_position = Vector3(0, 0, -1000)
+collision_mask = 1
+
+[node name="WeaponModel" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.25)
+mesh = SubResource("BoxMesh_body")
+
+[node name="Stock" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0.15)
+mesh = SubResource("BoxMesh_body")
+
+[node name="Barrel" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 1.8, 0, 0, -0.8)
+mesh = SubResource("BoxMesh_body")
+
+[node name="MuzzleFlash" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1.2)
+light_color = Color(1, 0.8, 0.3, 1)
+light_energy = 3.0
+omni_range = 5.0
+visible = false

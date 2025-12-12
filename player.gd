@@ -1,8 +1,8 @@
 extends CharacterBody3D
 
-const SPEED = 5.0
+const SPEED = 4.0
 const SPRINT_SPEED = 7.0
-const TACTICAL_SPRINT_SPEED = 9.0
+const TACTICAL_SPRINT_SPEED = 8.0
 const CROUCH_SPEED = 2.5
 const JUMP_VELOCITY = 6.0
 const GRAVITY = 20.0
@@ -39,15 +39,23 @@ const FOV_TRANSITION_SPEED = 5.0
 
 const MAX_STAMINA = 100.0
 const STAMINA_DRAIN_RATE = 25.0
-const STAMINA_REGEN_RATE = 25.0
-const STAMINA_REGEN_DELAY = 1.0
+const STAMINA_REGEN_RATE = 50.0
+const STAMINA_REGEN_DELAY = 3.0
 const MIN_SPRINT_STAMINA = 10.0
 
 @onready var camera = $Camera3D
 @onready var collision_shape = $CollisionShape3D
 @onready var stamina_bar = $Camera3D/UI/StaminaBar
+@onready var pickup_area = $PickupArea
+@onready var inventory_panel = $Camera3D/UI/InventoryPanel
+@onready var crosshair = $Camera3D/UI/Crosshair
+@onready var pickup_raycast = $Camera3D/PickupRaycast
 @onready var weapons = []
 @onready var current_weapon_index = 0
+
+var nearby_weapons = []
+var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
+var inventory_open = false
 
 var is_crouching = false
 var is_prone = false
@@ -81,11 +89,20 @@ func _ready():
 		elif weapon.name == "Knife":  # Knife in slot 3
 			weapons[3] = weapon
 
+	# Connect pickup area signals
+	pickup_area.body_entered.connect(_on_pickup_area_entered)
+	pickup_area.body_exited.connect(_on_pickup_area_exited)
+
+	# Connect inventory drop buttons
+	inventory_panel.get_node("VBoxContainer/Primary1/DropButton").pressed.connect(_on_drop_slot_0)
+	inventory_panel.get_node("VBoxContainer/Primary2/DropButton").pressed.connect(_on_drop_slot_1)
+	inventory_panel.get_node("VBoxContainer/Secondary/DropButton").pressed.connect(_on_drop_slot_2)
+
 	# Show first weapon
 	switch_weapon(0)
 
 func _input(event):
-	if event is InputEventMouseMotion:
+	if event is InputEventMouseMotion and not inventory_open:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
 		camera.rotation.x = clamp(camera.rotation.x, -PI/2, PI/2)
@@ -102,6 +119,18 @@ func _input(event):
 		switch_weapon(2)
 	elif event.is_action_pressed("weapon_4"):
 		switch_weapon(3)
+
+	# Drop weapon
+	if event.is_action_pressed("drop_weapon"):
+		drop_current_weapon()
+
+	# Pickup weapon
+	if event.is_action_pressed("pickup_weapon"):
+		pickup_nearest_weapon()
+
+	# Toggle inventory
+	if event.is_action_pressed("toggle_inventory"):
+		toggle_inventory()
 
 func _physics_process(delta):
 	if not is_on_floor():
@@ -215,6 +244,24 @@ func _physics_process(delta):
 
 	move_and_slide()
 
+	# Update crosshair size based on what player is looking at
+	if crosshair and pickup_raycast:
+		var target_size = 2.0  # Default small size
+
+		# Check if looking directly at a weapon pickup
+		if pickup_raycast.is_colliding():
+			var collider = pickup_raycast.get_collider()
+			if collider and (collider.is_in_group("weapon_pickup") or collider.has_method("get_weapon_type")):
+				target_size = 6.0  # Bigger size when looking at pickup
+
+		# Smooth interpolation for crosshair size
+		var current_size = (crosshair.offset_right - crosshair.offset_left) / 2.0
+		var new_size = lerp(current_size, target_size, 15.0 * delta)
+		crosshair.offset_left = -new_size
+		crosshair.offset_top = -new_size
+		crosshair.offset_right = new_size
+		crosshair.offset_bottom = new_size
+
 func handle_crouch(delta):
 	var horizontal_speed = Vector3(velocity.x, 0, velocity.z).length()
 
@@ -313,3 +360,270 @@ func switch_weapon(weapon_index: int):
 	# Show new weapon
 	current_weapon_index = weapon_index
 	weapons[current_weapon_index].visible = true
+
+func drop_current_weapon():
+	# Can't drop knife (melee)
+	if current_weapon_index == 3:
+		return
+
+	# Can't drop if no weapon equipped
+	if weapons[current_weapon_index] == null:
+		return
+
+	var current_weapon = weapons[current_weapon_index]
+
+	# Get weapon type and ammo
+	var weapon_type = ""
+	var ammo = 0
+
+	if current_weapon.has_method("get"):
+		weapon_type = get_weapon_type_from_name(current_weapon.name)
+		if current_weapon.get("current_ammo") != null:
+			ammo = current_weapon.current_ammo
+
+	# Create weapon pickup in world
+	var pickup = weapon_pickup_scene.instantiate()
+	get_parent().add_child(pickup)
+
+	# Get camera look direction
+	var look_direction = -camera.global_transform.basis.z
+
+	# Position it in front of camera
+	pickup.global_position = camera.global_position + look_direction * 2.0
+	pickup.set_weapon_data(weapon_type, ammo)
+
+	# Add velocity based on look direction
+	pickup.linear_velocity = look_direction * 8.0
+
+	# Remove weapon from inventory
+	current_weapon.queue_free()
+	weapons[current_weapon_index] = null
+
+	# Switch to next available weapon
+	find_next_available_weapon()
+
+	# Update inventory if open
+	if inventory_open:
+		update_inventory_ui()
+
+func pickup_nearest_weapon():
+	# Check if looking directly at a weapon pickup
+	if not pickup_raycast.is_colliding():
+		return
+
+	var collider = pickup_raycast.get_collider()
+	if not collider or not (collider.is_in_group("weapon_pickup") or collider.has_method("get_weapon_type")):
+		return
+
+	var pickup_weapon = collider
+	var weapon_type = pickup_weapon.get_weapon_type()
+	var ammo = pickup_weapon.get_ammo()
+
+	# Determine which slot to put it in
+	var slot = get_slot_for_weapon_type(weapon_type)
+
+	# If slot already has a weapon, swap them
+	if weapons[slot] != null:
+		var current_weapon = weapons[slot]
+		var current_weapon_type = get_weapon_type_from_name(current_weapon.name)
+		var current_ammo = 0
+		if current_weapon.get("current_ammo") != null:
+			current_ammo = current_weapon.current_ammo
+
+		# Update the pickup to have the old weapon's data
+		pickup_weapon.set_weapon_data(current_weapon_type, current_ammo)
+
+		# Remove old weapon from inventory
+		current_weapon.queue_free()
+		weapons[slot] = null
+	else:
+		# No weapon in slot, just remove the pickup
+		pickup_weapon.queue_free()
+		if pickup_weapon in nearby_weapons:
+			nearby_weapons.erase(pickup_weapon)
+
+	# Create new weapon instance
+	create_weapon_in_slot(slot, weapon_type, ammo)
+
+	# Switch to picked up weapon
+	switch_weapon(slot)
+
+	# Update inventory if open
+	if inventory_open:
+		update_inventory_ui()
+
+func get_weapon_type_from_name(weapon_name: String) -> String:
+	if "Weapon" in weapon_name:
+		return "ak47"
+	elif "AR15" in weapon_name:
+		return "ar15"
+	elif "Shotgun" in weapon_name:
+		return "shotgun"
+	elif "SMG" in weapon_name:
+		return "smg"
+	elif "Sniper" in weapon_name:
+		return "sniper"
+	elif "Pistol" in weapon_name:
+		return "pistol"
+	elif "Knife" in weapon_name:
+		return "knife"
+	return "ak47"
+
+func get_slot_for_weapon_type(weapon_type: String) -> int:
+	# Primary weapons (AK-47, AR-15, Shotgun, SMG, Sniper) go to slot 0 or 1
+	if weapon_type in ["ak47", "ar15", "shotgun", "smg", "sniper"]:
+		# Try slot 0 first, then slot 1
+		if weapons[0] == null:
+			return 0
+		else:
+			return 1
+	elif weapon_type == "pistol":
+		return 2
+	elif weapon_type == "knife":
+		return 3
+	return 0
+
+func drop_weapon_in_slot(slot: int):
+	if weapons[slot] == null:
+		return
+
+	var weapon = weapons[slot]
+	var weapon_type = get_weapon_type_from_name(weapon.name)
+	var ammo = 0
+	if weapon.get("current_ammo") != null:
+		ammo = weapon.current_ammo
+
+	# Create pickup
+	var pickup = weapon_pickup_scene.instantiate()
+	get_parent().add_child(pickup)
+
+	# Get camera look direction
+	var look_direction = -camera.global_transform.basis.z
+	pickup.global_position = camera.global_position + look_direction * 2.0
+	pickup.set_weapon_data(weapon_type, ammo)
+	pickup.linear_velocity = look_direction * 8.0
+
+	# Remove weapon
+	weapon.queue_free()
+	weapons[slot] = null
+
+	# Update inventory if open
+	if inventory_open:
+		update_inventory_ui()
+
+func create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
+	var weapon_scene
+	var weapon_name = ""
+
+	if weapon_type == "ak47":
+		weapon_scene = load("res://weapon.tscn")
+		weapon_name = "Weapon" if slot == 0 else "Weapon2"
+	elif weapon_type == "ar15":
+		weapon_scene = load("res://ar15.tscn")
+		weapon_name = "AR15"
+	elif weapon_type == "shotgun":
+		weapon_scene = load("res://shotgun.tscn")
+		weapon_name = "Shotgun"
+	elif weapon_type == "smg":
+		weapon_scene = load("res://smg.tscn")
+		weapon_name = "SMG"
+	elif weapon_type == "sniper":
+		weapon_scene = load("res://sniper.tscn")
+		weapon_name = "Sniper"
+	elif weapon_type == "pistol":
+		weapon_scene = load("res://pistol.tscn")
+		weapon_name = "Pistol"
+	elif weapon_type == "knife":
+		weapon_scene = load("res://knife.tscn")
+		weapon_name = "Knife"
+
+	if weapon_scene:
+		var weapon = weapon_scene.instantiate()
+		weapon.name = weapon_name
+		camera.add_child(weapon)
+		if weapon.get("current_ammo") != null:
+			weapon.current_ammo = ammo
+		weapons[slot] = weapon
+
+func find_next_available_weapon():
+	# Try to find next available weapon
+	for i in range(4):
+		if weapons[i] != null:
+			switch_weapon(i)
+			return
+
+	# No weapons available
+	current_weapon_index = -1
+
+func _on_pickup_area_entered(body):
+	if body.is_in_group("weapon_pickup") or body.has_method("get_weapon_type"):
+		nearby_weapons.append(body)
+
+func _on_pickup_area_exited(body):
+	if body in nearby_weapons:
+		nearby_weapons.erase(body)
+
+func toggle_inventory():
+	inventory_open = !inventory_open
+	inventory_panel.visible = inventory_open
+
+	# Toggle mouse mode
+	if inventory_open:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		update_inventory_ui()
+	else:
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func update_inventory_ui():
+	# Update Primary 1
+	var primary1_label = inventory_panel.get_node("VBoxContainer/Primary1/WeaponName")
+	if weapons[0] != null:
+		var weapon_name = weapons[0].get("WEAPON_NAME") if weapons[0].get("WEAPON_NAME") != null else "Unknown"
+		var ammo = ""
+		if weapons[0].get("current_ammo") != null and weapons[0].get("MAX_AMMO") != null:
+			ammo = " (" + str(weapons[0].current_ammo) + "/" + str(weapons[0].MAX_AMMO) + ")"
+		primary1_label.text = weapon_name + ammo
+	else:
+		primary1_label.text = "Empty"
+
+	# Update Primary 2
+	var primary2_label = inventory_panel.get_node("VBoxContainer/Primary2/WeaponName")
+	if weapons[1] != null:
+		var weapon_name = weapons[1].get("WEAPON_NAME") if weapons[1].get("WEAPON_NAME") != null else "Unknown"
+		var ammo = ""
+		if weapons[1].get("current_ammo") != null and weapons[1].get("MAX_AMMO") != null:
+			ammo = " (" + str(weapons[1].current_ammo) + "/" + str(weapons[1].MAX_AMMO) + ")"
+		primary2_label.text = weapon_name + ammo
+	else:
+		primary2_label.text = "Empty"
+
+	# Update Secondary
+	var secondary_label = inventory_panel.get_node("VBoxContainer/Secondary/WeaponName")
+	if weapons[2] != null:
+		var weapon_name = weapons[2].get("WEAPON_NAME") if weapons[2].get("WEAPON_NAME") != null else "Unknown"
+		var ammo = ""
+		if weapons[2].get("current_ammo") != null and weapons[2].get("MAX_AMMO") != null:
+			ammo = " (" + str(weapons[2].current_ammo) + "/" + str(weapons[2].MAX_AMMO) + ")"
+		secondary_label.text = weapon_name + ammo
+	else:
+		secondary_label.text = "Empty"
+
+	# Update Melee
+	var melee_label = inventory_panel.get_node("VBoxContainer/Melee/WeaponName")
+	if weapons[3] != null:
+		var weapon_name = weapons[3].get("WEAPON_NAME") if weapons[3].get("WEAPON_NAME") != null else "Unknown"
+		melee_label.text = weapon_name
+	else:
+		melee_label.text = "Empty"
+
+func _on_drop_slot_0():
+	if weapons[0] != null:
+		drop_weapon_in_slot(0)
+
+func _on_drop_slot_1():
+	if weapons[1] != null:
+		drop_weapon_in_slot(1)
+
+func _on_drop_slot_2():
+	if weapons[2] != null:
+		drop_weapon_in_slot(2)

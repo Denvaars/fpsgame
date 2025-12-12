@@ -1,11 +1,14 @@
-[gd_scene load_steps=6 format=3 uid="uid://c5qywbxnf72gf"]
+[gd_scene load_steps=7 format=3 uid="uid://c5qywbxnf72gf"]
 
 [ext_resource type="Script" uid="uid://8et27umeberh" path="res://player.gd" id="1_player"]
-[ext_resource type="PackedScene" uid="uid://weapon_ak" path="res://weapon.tscn" id="2_weapon"]
-[ext_resource type="PackedScene" uid="uid://pistol_glock" path="res://pistol.tscn" id="3_pistol"]
-[ext_resource type="PackedScene" uid="uid://knife_melee" path="res://knife.tscn" id="4_knife"]
+[ext_resource type="PackedScene" uid="uid://brrl2n3nuy2c0" path="res://weapon.tscn" id="2_weapon"]
+[ext_resource type="PackedScene" path="res://pistol.tscn" id="3_pistol"]
+[ext_resource type="PackedScene" path="res://knife.tscn" id="4_knife"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_1"]
+
+[sub_resource type="SphereShape3D" id="SphereShape3D_pickup"]
+radius = 2.5
 
 [node name="Player" type="CharacterBody3D"]
 script = ExtResource("1_player")
@@ -30,6 +33,19 @@ grow_vertical = 0
 step = 0.1
 value = 100.0
 show_percentage = false
+
+[node name="Crosshair" type="Panel" parent="Camera3D/UI"]
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -2.0
+offset_top = -2.0
+offset_right = 2.0
+offset_bottom = 2.0
+grow_horizontal = 2
+grow_vertical = 2
 
 [node name="WeaponHUD" type="VBoxContainer" parent="Camera3D/UI"]
 anchors_preset = 3
@@ -56,6 +72,112 @@ text = "30 / 30"
 horizontal_alignment = 2
 vertical_alignment = 2
 
+[node name="InventoryPanel" type="Panel" parent="Camera3D/UI"]
+visible = false
+anchors_preset = 8
+anchor_left = 0.5
+anchor_top = 0.5
+anchor_right = 0.5
+anchor_bottom = 0.5
+offset_left = -300.0
+offset_top = -200.0
+offset_right = 300.0
+offset_bottom = 200.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="VBoxContainer" type="VBoxContainer" parent="Camera3D/UI/InventoryPanel"]
+layout_mode = 1
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+offset_left = 20.0
+offset_top = 20.0
+offset_right = -20.0
+offset_bottom = -20.0
+grow_horizontal = 2
+grow_vertical = 2
+
+[node name="Title" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer"]
+layout_mode = 2
+text = "INVENTORY"
+horizontal_alignment = 1
+
+[node name="HSeparator" type="HSeparator" parent="Camera3D/UI/InventoryPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="Primary1" type="HBoxContainer" parent="Camera3D/UI/InventoryPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Label" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Primary1"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Primary 1:"
+
+[node name="WeaponName" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Primary1"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Empty"
+horizontal_alignment = 2
+
+[node name="DropButton" type="Button" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Primary1"]
+layout_mode = 2
+text = "Drop"
+
+[node name="Primary2" type="HBoxContainer" parent="Camera3D/UI/InventoryPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Label" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Primary2"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Primary 2:"
+
+[node name="WeaponName" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Primary2"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Empty"
+horizontal_alignment = 2
+
+[node name="DropButton" type="Button" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Primary2"]
+layout_mode = 2
+text = "Drop"
+
+[node name="Secondary" type="HBoxContainer" parent="Camera3D/UI/InventoryPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Label" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Secondary"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Secondary:"
+
+[node name="WeaponName" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Secondary"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Empty"
+horizontal_alignment = 2
+
+[node name="DropButton" type="Button" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Secondary"]
+layout_mode = 2
+text = "Drop"
+
+[node name="Melee" type="HBoxContainer" parent="Camera3D/UI/InventoryPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="Label" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Melee"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Melee:"
+
+[node name="WeaponName" type="Label" parent="Camera3D/UI/InventoryPanel/VBoxContainer/Melee"]
+layout_mode = 2
+size_flags_horizontal = 3
+text = "Empty"
+horizontal_alignment = 2
+
 [node name="Weapon" parent="Camera3D" instance=ExtResource("2_weapon")]
 
 [node name="Weapon2" parent="Camera3D" instance=ExtResource("2_weapon")]
@@ -64,5 +186,17 @@ vertical_alignment = 2
 
 [node name="Knife" parent="Camera3D" instance=ExtResource("4_knife")]
 
+[node name="PickupRaycast" type="RayCast3D" parent="Camera3D"]
+enabled = true
+target_position = Vector3(0, 0, -3)
+collision_mask = 2
+
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 shape = SubResource("CapsuleShape3D_1")
+
+[node name="PickupArea" type="Area3D" parent="."]
+collision_layer = 4
+collision_mask = 2
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="PickupArea"]
+shape = SubResource("SphereShape3D_pickup")

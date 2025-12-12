@@ -12,8 +12,21 @@ const HIP_POSITION = Vector3(0.25, -0.15, -0.3)
 const ADS_POSITION = Vector3(0, -0.1, -0.25)
 const ADS_TRANSITION_SPEED = 20.0
 
-const RECOIL_AMOUNT = 0.03
-const RECOIL_RECOVERY_SPEED = 10.0
+# Movement animations
+const SPRINT_POSITION = Vector3(0.2, -0.2, -0.3)
+const SPRINT_ROTATION = Vector3(-5, 50, 25)
+const TAC_SPRINT_POSITION = Vector3(0.4, -0.1, -0.3)
+const TAC_SPRINT_ROTATION = Vector3(80, 10, 5)
+const CROUCH_POSITION = Vector3(0.25, -0.15, -0.35)
+const CROUCH_ROTATION = Vector3(-5, 5, 25)
+const ANIM_TRANSITION_SPEED = 12.0
+
+# Smooth recoil system - Pistol: light and snappy
+const RECOIL_VERTICAL = 0.06  # Light upward kick
+const RECOIL_HORIZONTAL_MIN = -0.015  # Minimal side movement
+const RECOIL_HORIZONTAL_MAX = 0.015
+const RECOIL_SMOOTHING = 25.0  # Very snappy
+const RECOIL_RECOVERY_SPEED = 12.0  # Fast recovery
 
 @onready var camera = get_parent()
 @onready var raycast = $RayCast3D
@@ -27,7 +40,14 @@ var time_since_shot = 0.0
 var is_reloading = false
 var reload_timer = 0.0
 var is_aiming = false
-var recoil_rotation = 0.0
+
+# Smooth + powerful recoil variables
+var recoil_target_x = 0.0
+var recoil_target_y = 0.0
+var recoil_current_x = 0.0
+var recoil_current_y = 0.0
+var total_recoil_applied_x = 0.0
+var total_recoil_applied_y = 0.0
 
 func _ready():
 	raycast.target_position = Vector3(0, 0, -SHOOT_RANGE)
@@ -39,6 +59,11 @@ func _ready():
 
 func _process(delta):
 	if not visible:
+		return
+
+	# Check if player inventory is open
+	var player_node = camera.get_parent()
+	if player_node and player_node.get("inventory_open") and player_node.inventory_open:
 		return
 
 	time_since_shot += delta
@@ -59,8 +84,31 @@ func _process(delta):
 	# Handle ADS
 	is_aiming = Input.is_action_pressed("aim") and not is_reloading
 
-	var target_position = ADS_POSITION if is_aiming else HIP_POSITION
-	position = position.lerp(target_position, ADS_TRANSITION_SPEED * delta)
+	# Get player movement state for animations
+	var target_pos = HIP_POSITION
+	var target_rot = Vector3.ZERO
+
+	if player_node:
+		# Check player movement states (priority: tac sprint > sprint > crouch > ads > hip)
+		if player_node.get("is_tactical_sprinting") and player_node.is_tactical_sprinting:
+			target_pos = TAC_SPRINT_POSITION
+			target_rot = TAC_SPRINT_ROTATION
+		elif player_node.get("is_sprinting") and player_node.is_sprinting:
+			target_pos = SPRINT_POSITION
+			target_rot = SPRINT_ROTATION
+		elif (player_node.get("is_crouching") and player_node.is_crouching) or (player_node.get("is_prone") and player_node.is_prone):
+			target_pos = CROUCH_POSITION
+			target_rot = CROUCH_ROTATION
+		elif is_aiming:
+			target_pos = ADS_POSITION
+			target_rot = Vector3.ZERO
+	elif is_aiming:
+		target_pos = ADS_POSITION
+		target_rot = Vector3.ZERO
+
+	# Smooth transitions
+	position = position.lerp(target_pos, ANIM_TRANSITION_SPEED * delta)
+	rotation_degrees = rotation_degrees.lerp(target_rot, ANIM_TRANSITION_SPEED * delta)
 
 	var target_fov = ADS_FOV if is_aiming else null
 	if target_fov != null and camera is Camera3D:
@@ -70,13 +118,39 @@ func _process(delta):
 			camera.fov = lerp(camera.fov, target_fov if is_aiming else base_fov, ADS_TRANSITION_SPEED * delta)
 
 	# Handle shooting
-	if Input.is_action_pressed("shoot") and can_shoot and not is_reloading:
+	var is_shooting = Input.is_action_pressed("shoot") and can_shoot and not is_reloading
+	if is_shooting:
 		shoot()
 
-	# Recoil recovery
-	if recoil_rotation > 0:
-		recoil_rotation = lerp(recoil_rotation, 0.0, RECOIL_RECOVERY_SPEED * delta)
-		camera.rotation.x -= recoil_rotation * delta
+	# Smooth + powerful recoil system
+	var smoothing_speed = RECOIL_SMOOTHING if is_shooting else RECOIL_RECOVERY_SPEED
+
+	var prev_x = recoil_current_x
+	var prev_y = recoil_current_y
+	recoil_current_x = lerp(recoil_current_x, recoil_target_x, smoothing_speed * delta)
+	recoil_current_y = lerp(recoil_current_y, recoil_target_y, smoothing_speed * delta)
+
+	var delta_x = recoil_current_x - prev_x
+	var delta_y = recoil_current_y - prev_y
+	camera.rotation.x += delta_x
+	if player_node:
+		player_node.rotation.y += delta_y
+
+	total_recoil_applied_x += delta_x
+	total_recoil_applied_y += delta_y
+
+	if not is_shooting:
+		recoil_target_x *= (1.0 - RECOIL_RECOVERY_SPEED * delta)
+		recoil_target_y *= (1.0 - RECOIL_RECOVERY_SPEED * delta)
+
+		if abs(total_recoil_applied_x) < 0.001:
+			recoil_target_x = 0.0
+			recoil_current_x = 0.0
+			total_recoil_applied_x = 0.0
+		if abs(total_recoil_applied_y) < 0.001:
+			recoil_target_y = 0.0
+			recoil_current_y = 0.0
+			total_recoil_applied_y = 0.0
 
 	# Update HUD
 	if ammo_count_label:
@@ -98,9 +172,13 @@ func shoot():
 	time_since_shot = 0.0
 	current_ammo -= 1
 
-	# Apply recoil
-	recoil_rotation = RECOIL_AMOUNT
-	camera.rotation.x += RECOIL_AMOUNT
+	# Add recoil to target
+	var recoil_multiplier = 0.6 if is_aiming else 1.0
+	var kick_vertical = RECOIL_VERTICAL * recoil_multiplier
+	var kick_horizontal = randf_range(RECOIL_HORIZONTAL_MIN, RECOIL_HORIZONTAL_MAX) * recoil_multiplier
+
+	recoil_target_x += kick_vertical
+	recoil_target_y += kick_horizontal
 
 	# Show muzzle flash briefly
 	if muzzle_flash:

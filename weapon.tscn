@@ -1,35 +1,21 @@
-[gd_scene load_steps=3 format=3 uid="uid://weapon_ak"]
+[gd_scene load_steps=3 format=3 uid="uid://brrl2n3nuy2c0"]
 
-[ext_resource type="Script" path="res://weapon.gd" id="1_weapon"]
-
-[sub_resource type="BoxMesh" id="BoxMesh_body"]
-size = Vector3(0.1, 0.1, 0.8)
+[ext_resource type="Script" uid="uid://bsewfyi4dyxl4" path="res://weapon.gd" id="1_weapon"]
+[ext_resource type="PackedScene" uid="uid://nu8it4pdewiu" path="res://ak-12.glb" id="2_o2wld"]
 
 [node name="Weapon" type="Node3D"]
 script = ExtResource("1_weapon")
 
 [node name="RayCast3D" type="RayCast3D" parent="."]
-enabled = true
 target_position = Vector3(0, 0, -1000)
-collision_mask = 1
 
 [node name="WeaponModel" type="Node3D" parent="."]
 
-[node name="Body" type="MeshInstance3D" parent="WeaponModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -0.3)
-mesh = SubResource("BoxMesh_body")
-
-[node name="Handle" type="MeshInstance3D" parent="WeaponModel"]
-transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.15, -0.1)
-mesh = SubResource("BoxMesh_body")
-
-[node name="Barrel" type="MeshInstance3D" parent="WeaponModel"]
-transform = Transform3D(0.5, 0, 0, 0, 0.5, 0, 0, 0, 2, 0, 0, -0.9)
-mesh = SubResource("BoxMesh_body")
+[node name="Sketchfab_Scene" parent="WeaponModel" instance=ExtResource("2_o2wld")]
+transform = Transform3D(-4.2822126e-08, -8.772207e-09, 1.0000001, -0.22175273, 0.97510296, -9.421189e-10, -0.97510284, -0.22175269, -4.3701235e-08, 0.025138453, 0.014870532, 0.23261456)
 
 [node name="MuzzleFlash" type="OmniLight3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1.3)
+visible = false
 light_color = Color(1, 0.8, 0.3, 1)
 light_energy = 3.0
-omni_range = 5.0
-visible = false

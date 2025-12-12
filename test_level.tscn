@@ -1,6 +1,7 @@
-[gd_scene load_steps=5 format=3 uid="uid://dmw3lc8yqbxf7"]
+[gd_scene load_steps=6 format=3 uid="uid://dmw3lc8yqbxf7"]
 
 [ext_resource type="PackedScene" uid="uid://c5qywbxnf72gf" path="res://player.tscn" id="1_player"]
+[ext_resource type="PackedScene" uid="uid://weapon_pickup" path="res://weapon_pickup.tscn" id="2_pickup"]
 
 [sub_resource type="BoxMesh" id="BoxMesh_floor"]
 size = Vector3(20, 0.5, 20)
@@ -47,3 +48,23 @@ mesh = SubResource("BoxMesh_platform")
 [node name="CollisionShape3D" type="CollisionShape3D" parent="Platform2"]
 shape = SubResource("BoxShape3D_floor")
 transform = Transform3D(0.15, 0, 0, 0, 1, 0, 0, 0, 0.15, 0, 0, 0)
+
+[node name="AR15_Pickup" parent="." instance=ExtResource("2_pickup")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0.5, 5)
+weapon_type = "ar15"
+ammo = 30
+
+[node name="Shotgun_Pickup" parent="." instance=ExtResource("2_pickup")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0.5, 5)
+weapon_type = "shotgun"
+ammo = 8
+
+[node name="SMG_Pickup" parent="." instance=ExtResource("2_pickup")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 5, 0.5, -5)
+weapon_type = "smg"
+ammo = 30
+
+[node name="Sniper_Pickup" parent="." instance=ExtResource("2_pickup")]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -5, 0.5, -5)
+weapon_type = "sniper"
+ammo = 5

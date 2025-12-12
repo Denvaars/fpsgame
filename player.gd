@@ -1,389 +1,884 @@
+##############################################################################
+# Player Controller
+#
+# This script handles all player functionality including:
+# - Movement state machine (grounded, airborne, sliding, prone, etc.)
+# - Ability system (movement abilities and tactical abilities)
+# - Weapon management (switching, picking up, dropping)
+# - Stamina system
+# - Dynamic crosshair and HUD
+##############################################################################
+
 extends CharacterBody3D
 
+#region MOVEMENT CONSTANTS
+# Base movement speeds
 const SPEED = 4.0
 const SPRINT_SPEED = 7.0
 const TACTICAL_SPRINT_SPEED = 8.0
 const CROUCH_SPEED = 2.5
+const PRONE_SPEED = 1.5
+
+# Physics constants
 const JUMP_VELOCITY = 6.0
 const GRAVITY = 20.0
 const FALL_GRAVITY_MULTIPLIER = 1.5
-const JUMP_FATIGUE_THRESHOLD = 2
-const JUMP_FATIGUE_PENALTY = 0.3
-const JUMP_RECOVERY_TIME = 0.8
-const MOUSE_SENSITIVITY = 0.003
 const ACCELERATION = 10.0
 const DECELERATION = 15.0
 const AIR_CONTROL = 0.15
 
+# Jump fatigue system
+const JUMP_FATIGUE_THRESHOLD = 2
+const JUMP_FATIGUE_PENALTY = 0.3
+const JUMP_RECOVERY_TIME = 0.8
+#endregion
+
+#region STANCE CONSTANTS
+# Player height and camera position for different stances
 const NORMAL_HEIGHT = 2.0
 const CROUCH_HEIGHT = 1.0
 const PRONE_HEIGHT = 0.7
 const NORMAL_CAMERA_Y = 0.6
 const CROUCH_CAMERA_Y = 0.1
 const PRONE_CAMERA_Y = -0.2
+
+# Stance transition speeds
 const CROUCH_TRANSITION_SPEED = 10.0
 const PRONE_TRANSITION_SPEED = 3.0
-const PRONE_SPEED = 1.5
+#endregion
 
+#region SPECIAL MOVEMENT CONSTANTS
+# Dolphin dive (sprint + prone while running)
 const DIVE_FORWARD_SPEED = 8.0
 const DIVE_UP_SPEED = 5.0
 
+# Sliding (crouch while sprinting fast)
 const SLIDE_SPEED_THRESHOLD = 6.0
 const SLIDE_FRICTION = 4.0
 const SLIDE_FOV = 95.0
+#endregion
 
+#region CAMERA CONSTANTS
+# Field of view for different movement states
 const NORMAL_FOV = 75.0
 const SPRINT_FOV = 85.0
 const TACTICAL_SPRINT_FOV = 100.0
 const FOV_TRANSITION_SPEED = 5.0
+const MOUSE_SENSITIVITY = 0.003
+#endregion
 
+#region STAMINA CONSTANTS
 const MAX_STAMINA = 100.0
 const STAMINA_DRAIN_RATE = 25.0
 const STAMINA_REGEN_RATE = 50.0
 const STAMINA_REGEN_DELAY = 3.0
 const MIN_SPRINT_STAMINA = 10.0
+#endregion
 
+#region ABILITY CONSTANTS
+# Movement abilities (activated with jump in air)
+const DASH_SPEED = 15.0
+const DASH_DURATION = 0.2
+const DASH_COOLDOWN = 3.0
+const DOUBLE_JUMP_HEIGHT = 7.5  # Higher than normal jump (6.0)
+const DOUBLE_JUMP_REDIRECT_STRENGTH = 6.0  # Horizontal velocity boost
+
+# Tactical abilities (activated with Q key)
+const SPEED_BOOST_MULTIPLIER = 1.3  # 30% speed increase
+const SPEED_BOOST_DURATION = 5.0
+const SPEED_BOOST_COOLDOWN = 10.0
+#endregion
+
+#region ENUMS
+# Movement state machine
+enum MovementState {
+	GROUNDED,      # Normal walking/running on ground
+	AIRBORNE,      # Jumping or falling
+	SLIDING,       # Sliding on ground (crouch while fast)
+	CROUCHING,     # Crouched position
+	PRONE,         # Lying down
+	DIVING,        # Dolphin dive in progress (sprint + prone)
+	DASHING        # Ability dash in progress
+}
+
+# Selected abilities
+enum Ability { NONE, DOUBLE_JUMP, DASH }
+enum TacticalAbility { NONE, SPEED_BOOST }
+#endregion
+
+#region NODE REFERENCES
 @onready var camera = $Camera3D
 @onready var collision_shape = $CollisionShape3D
 @onready var stamina_bar = $Camera3D/UI/StaminaBar
 @onready var pickup_area = $PickupArea
 @onready var inventory_panel = $Camera3D/UI/InventoryPanel
+@onready var ability_menu = $Camera3D/UI/AbilityMenu
+@onready var ability_cooldown_label = $Camera3D/UI/WeaponHUD/AbilityCooldown
+@onready var tactical_cooldown_label = $Camera3D/UI/WeaponHUD/TacticalCooldown
+@onready var speed_boost_indicator = $Camera3D/UI/SpeedBoostIndicator
 @onready var crosshair = $Camera3D/UI/Crosshair
 @onready var crosshair_top = $Camera3D/UI/Crosshair/Top
 @onready var crosshair_bottom = $Camera3D/UI/Crosshair/Bottom
 @onready var crosshair_left = $Camera3D/UI/Crosshair/Left
 @onready var crosshair_right = $Camera3D/UI/Crosshair/Right
 @onready var pickup_raycast = $Camera3D/PickupRaycast
-@onready var weapons = []
-@onready var current_weapon_index = 0
+#endregion
 
-var nearby_weapons = []
-var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
-var inventory_open = false
-
-var is_crouching = false
-var is_prone = false
-var is_sliding = false
-var is_diving = false
+#region STATE VARIABLES
+# Movement state machine
+var movement_state = MovementState.GROUNDED
 var is_sprinting = false
 var is_tactical_sprinting = false
 var can_tactical_sprint = true
+
+# Stamina system
 var stamina = MAX_STAMINA
 var time_since_sprint = 0.0
+
+# Jump system
 var consecutive_jumps = 0
 var time_since_last_jump = 0.0
+
+# Dash ability state (when DASHING)
+var dash_timer = 0.0
+var dash_direction = Vector3.ZERO
+var dash_cooldown_timer = 0.0
+
+# Ability tracking
+var ability_used = false  # Has ability been used this jump?
+#endregion
+
+#region ABILITY SYSTEM VARIABLES
+var selected_ability = Ability.NONE
+var selected_tactical = TacticalAbility.NONE
+var movement_ability_selected = false
+var tactical_ability_selected = false
+var abilities_selected = false
+
+# Tactical ability state
+var speed_boost_active = false
+var speed_boost_timer = 0.0
+var speed_boost_cooldown = 0.0
+#endregion
+
+#region WEAPON SYSTEM VARIABLES
+var weapons = []  # Array of 4 weapon slots
+var current_weapon_index = 0
+var nearby_weapons = []
+var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
+var inventory_open = false
+#endregion
+
+##############################################################################
+# INITIALIZATION
+##############################################################################
 
 func _ready():
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
-	# Initialize weapons array (will be populated from scene)
-	# Weapon slots: 0 = Primary 1, 1 = Primary 2, 2 = Secondary, 3 = Melee
+	# Initialize weapon slots: [Primary 1, Primary 2, Secondary, Melee]
 	for i in range(4):
 		weapons.append(null)
 
-	# Get weapon nodes from camera
-	var weapon_nodes = camera.get_children()
-	for weapon in weapon_nodes:
-		if weapon.name == "Weapon":  # AK in slot 0
-			weapons[0] = weapon
-		elif weapon.name == "Weapon2":  # Second AK in slot 1
-			weapons[1] = weapon
-		elif weapon.name == "Pistol":  # Pistol in slot 2
-			weapons[2] = weapon
-		elif weapon.name == "Knife":  # Knife in slot 3
-			weapons[3] = weapon
+	# Populate weapons from scene children
+	_initialize_weapons()
 
-	# Connect pickup area signals
-	pickup_area.body_entered.connect(_on_pickup_area_entered)
-	pickup_area.body_exited.connect(_on_pickup_area_exited)
+	# Connect signals
+	_connect_signals()
 
-	# Connect inventory drop buttons
-	inventory_panel.get_node("VBoxContainer/Primary1/DropButton").pressed.connect(_on_drop_slot_0)
-	inventory_panel.get_node("VBoxContainer/Primary2/DropButton").pressed.connect(_on_drop_slot_1)
-	inventory_panel.get_node("VBoxContainer/Secondary/DropButton").pressed.connect(_on_drop_slot_2)
+	# Show ability selection menu at start
+	ability_menu.visible = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	speed_boost_indicator.visible = false
 
 	# Show first weapon
 	switch_weapon(0)
 
+func _initialize_weapons():
+	"""Scan camera children for weapon nodes and assign to slots"""
+	var weapon_nodes = camera.get_children()
+	for weapon in weapon_nodes:
+		match weapon.name:
+			"Weapon":   weapons[0] = weapon  # AK in slot 0
+			"Weapon2":  weapons[1] = weapon  # Second AK in slot 1
+			"Pistol":   weapons[2] = weapon  # Pistol in slot 2
+			"Knife":    weapons[3] = weapon  # Knife in slot 3
+
+func _connect_signals():
+	"""Connect all UI and area signals"""
+	# Pickup area signals
+	pickup_area.body_entered.connect(_on_pickup_area_entered)
+	pickup_area.body_exited.connect(_on_pickup_area_exited)
+
+	# Inventory drop buttons
+	inventory_panel.get_node("VBoxContainer/Primary1/DropButton").pressed.connect(_on_drop_slot_0)
+	inventory_panel.get_node("VBoxContainer/Primary2/DropButton").pressed.connect(_on_drop_slot_1)
+	inventory_panel.get_node("VBoxContainer/Secondary/DropButton").pressed.connect(_on_drop_slot_2)
+
+	# Movement ability buttons
+	ability_menu.get_node("VBoxContainer/NoneButton").pressed.connect(_on_ability_selected.bind(Ability.NONE))
+	ability_menu.get_node("VBoxContainer/DoubleJumpButton").pressed.connect(_on_ability_selected.bind(Ability.DOUBLE_JUMP))
+	ability_menu.get_node("VBoxContainer/DashButton").pressed.connect(_on_ability_selected.bind(Ability.DASH))
+
+	# Tactical ability buttons
+	ability_menu.get_node("VBoxContainer/TacticalNoneButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.NONE))
+	ability_menu.get_node("VBoxContainer/SpeedBoostButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.SPEED_BOOST))
+
+##############################################################################
+# INPUT HANDLING
+##############################################################################
+
 func _input(event):
+	# Mouse look (only when not in inventory)
 	if event is InputEventMouseMotion and not inventory_open:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
 		camera.rotation.x = clamp(camera.rotation.x, -PI/2, PI/2)
 
+	# Debug: show mouse
 	if event.is_action_pressed("ui_cancel"):
 		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 	# Weapon switching
-	if event.is_action_pressed("weapon_1"):
-		switch_weapon(0)
-	elif event.is_action_pressed("weapon_2"):
-		switch_weapon(1)
-	elif event.is_action_pressed("weapon_3"):
-		switch_weapon(2)
-	elif event.is_action_pressed("weapon_4"):
-		switch_weapon(3)
+	if event.is_action_pressed("weapon_1"): switch_weapon(0)
+	elif event.is_action_pressed("weapon_2"): switch_weapon(1)
+	elif event.is_action_pressed("weapon_3"): switch_weapon(2)
+	elif event.is_action_pressed("weapon_4"): switch_weapon(3)
 
-	# Drop weapon
-	if event.is_action_pressed("drop_weapon"):
-		drop_current_weapon()
+	# Weapon management
+	if event.is_action_pressed("drop_weapon"): drop_current_weapon()
+	if event.is_action_pressed("pickup_weapon"): pickup_nearest_weapon()
 
-	# Pickup weapon
-	if event.is_action_pressed("pickup_weapon"):
-		pickup_nearest_weapon()
+	# UI toggles
+	if event.is_action_pressed("toggle_inventory"): toggle_inventory()
 
-	# Toggle inventory
-	if event.is_action_pressed("toggle_inventory"):
-		toggle_inventory()
+	# Tactical ability
+	if event.is_action_pressed("tactical_ability"): use_tactical_ability()
+
+##############################################################################
+# PHYSICS & MOVEMENT STATE MACHINE
+##############################################################################
 
 func _physics_process(delta):
+	# Update timers
+	_update_timers(delta)
+
+	# Apply gravity based on current state
+	_apply_gravity(delta)
+
+	# Update movement state machine
+	_update_movement_state(delta)
+
+	# Handle sprint and stamina
+	_handle_sprint_and_stamina(delta)
+
+	# Handle camera FOV based on movement
+	_update_camera_fov(delta)
+
+	# Process movement based on current state
+	_process_movement(delta)
+
+	# Update stance (height and camera position)
+	_update_stance(delta)
+
+	# Apply final movement
+	move_and_slide()
+
+	# Update ability cooldowns
+	_update_ability_cooldowns(delta)
+
+	# Update HUD
+	_update_hud(delta)
+
+func _update_timers(delta):
+	"""Update all time-based counters"""
+	time_since_last_jump += delta
+
+	# Reset jump fatigue after recovery time
+	if time_since_last_jump >= JUMP_RECOVERY_TIME:
+		consecutive_jumps = 0
+
+	# Update dash timer if dashing
+	if movement_state == MovementState.DASHING:
+		dash_timer += delta
+
+func _apply_gravity(delta):
+	"""Apply gravity when not on ground, with fall multiplier"""
 	if not is_on_floor():
 		var applied_gravity = GRAVITY
+		# Apply extra gravity when falling for better feel
 		if velocity.y < 0:
 			applied_gravity *= FALL_GRAVITY_MULTIPLIER
 		velocity.y -= applied_gravity * delta
 
-	# Handle landing from dolphin dive
-	if is_diving and is_on_floor():
-		is_diving = false
-		is_prone = true
-		is_crouching = false
+func _update_movement_state(delta):
+	"""
+	Movement state machine - determines current movement state based on
+	conditions and handles state transitions
+	"""
+	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	var horizontal_speed = Vector3(velocity.x, 0, velocity.z).length()
 
-	handle_crouch(delta)
+	# State transitions (priority order matters!)
 
-	var wants_to_sprint = Input.is_action_pressed("sprint") and Input.is_action_pressed("move_forward") and not is_crouching and not is_sliding and not is_prone and not is_diving and is_on_floor()
+	# 1. DASHING state (highest priority - overrides everything)
+	if movement_state == MovementState.DASHING:
+		if dash_timer >= DASH_DURATION:
+			# Dash complete, transition to airborne
+			dash_timer = 0.0
+			movement_state = MovementState.AIRBORNE
+		# Stay in DASHING state until duration ends
+		return
 
+	# 2. DIVING state (dolphin dive in progress)
+	if movement_state == MovementState.DIVING:
+		if is_on_floor():
+			# Land from dive, go prone
+			movement_state = MovementState.PRONE
+		# Stay in DIVING state until we land
+		return
+
+	# 3. AIRBORNE state (in the air)
+	if not is_on_floor():
+		# Reset ability when landing
+		if movement_state != MovementState.AIRBORNE:
+			movement_state = MovementState.AIRBORNE
+
+		# Handle jump and ability activation
+		_handle_jump_and_abilities()
+		return
+
+	# Reset ability flag when grounded
+	ability_used = false
+
+	# 4. SLIDING state (fast crouch slide)
+	if movement_state == MovementState.SLIDING:
+		# Check if we should exit slide
+		if horizontal_speed < SLIDE_SPEED_THRESHOLD:
+			# Transition based on crouch input
+			if Input.is_action_pressed("crouch"):
+				movement_state = MovementState.CROUCHING
+			elif _check_ceiling():
+				movement_state = MovementState.CROUCHING  # Forced crouch
+			else:
+				movement_state = MovementState.GROUNDED
+		elif Input.is_action_just_pressed("jump"):
+			# Jump out of slide
+			movement_state = MovementState.GROUNDED
+		return
+
+	# 5. PRONE state (lying down)
+	if movement_state == MovementState.PRONE:
+		# Exit prone
+		if Input.is_action_just_pressed("prone"):
+			if _check_ceiling():
+				movement_state = MovementState.CROUCHING
+			else:
+				movement_state = MovementState.GROUNDED
+		return
+
+	# 6. CROUCHING state
+	if movement_state == MovementState.CROUCHING:
+		# Release crouch (if no ceiling)
+		if not Input.is_action_pressed("crouch") and not _check_ceiling():
+			movement_state = MovementState.GROUNDED
+		return
+
+	# 7. GROUNDED state - handle transitions to other states
+
+	# Check for dolphin dive (sprint + prone)
+	if Input.is_action_just_pressed("prone"):
+		if is_sprinting:
+			_initiate_dolphin_dive()
+			return
+		else:
+			movement_state = MovementState.PRONE
+			return
+
+	# Check for slide (fast crouch)
+	if Input.is_action_just_pressed("crouch"):
+		if horizontal_speed >= SLIDE_SPEED_THRESHOLD:
+			movement_state = MovementState.SLIDING
+		else:
+			movement_state = MovementState.CROUCHING
+		return
+
+	# Check for jump (bunny hopping - hold space to keep jumping)
+	if Input.is_action_pressed("jump"):
+		_perform_ground_jump()
+		return
+
+	# Default to grounded
+	if movement_state != MovementState.GROUNDED:
+		movement_state = MovementState.GROUNDED
+
+func _handle_jump_and_abilities():
+	"""Handle jump input while airborne to activate movement abilities"""
+	if not Input.is_action_just_pressed("jump"):
+		return
+
+	# Don't allow ability if already used
+	if ability_used:
+		return
+
+	# Activate selected ability
+	if selected_ability == Ability.DOUBLE_JUMP:
+		_activate_double_jump()
+	elif selected_ability == Ability.DASH:
+		_activate_dash()
+
+func _perform_ground_jump():
+	"""Perform a normal jump from the ground"""
+	# Can't jump while prone or diving
+	if movement_state == MovementState.PRONE or movement_state == MovementState.DIVING:
+		return
+
+	# Exit slide when jumping
+	if movement_state == MovementState.SLIDING:
+		movement_state = MovementState.GROUNDED
+
+	# Calculate jump height with fatigue
+	var fatigue_multiplier = 1.0
+	if consecutive_jumps >= JUMP_FATIGUE_THRESHOLD:
+		var excess_jumps = consecutive_jumps - JUMP_FATIGUE_THRESHOLD
+		fatigue_multiplier = max(0.3, 1.0 - (excess_jumps * JUMP_FATIGUE_PENALTY))
+
+	# Apply jump
+	velocity.y = JUMP_VELOCITY * fatigue_multiplier
+	consecutive_jumps += 1
+	time_since_last_jump = 0.0
+	movement_state = MovementState.AIRBORNE
+
+func _activate_double_jump():
+	"""Activate double jump ability with directional control"""
+	# Apply upward velocity
+	velocity.y = DOUBLE_JUMP_HEIGHT
+
+	# Add horizontal velocity based on input
+	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if input_dir.length() > 0:
+		var redirect_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+		velocity.x += redirect_dir.x * DOUBLE_JUMP_REDIRECT_STRENGTH
+		velocity.z += redirect_dir.z * DOUBLE_JUMP_REDIRECT_STRENGTH
+
+	ability_used = true
+
+func _activate_dash():
+	"""Activate dash ability in movement direction"""
+	# Check cooldown
+	if dash_cooldown_timer > 0.0:
+		return
+
+	# Get movement direction
+	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
+	if input_dir.length() == 0:
+		return  # Need to be moving to dash
+
+	# Calculate dash direction in world space
+	var dash_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+
+	# Enter DASHING state
+	movement_state = MovementState.DASHING
+	dash_timer = 0.0
+	dash_direction = dash_dir
+	dash_cooldown_timer = DASH_COOLDOWN
+	ability_used = true
+
+func _initiate_dolphin_dive():
+	"""Start a dolphin dive (sprint + prone while running)"""
+	movement_state = MovementState.DIVING
+	is_sprinting = false
+	is_tactical_sprinting = false
+
+	# Apply forward and upward velocity
+	var dive_direction = -transform.basis.z
+	velocity.x = dive_direction.x * DIVE_FORWARD_SPEED
+	velocity.z = dive_direction.z * DIVE_FORWARD_SPEED
+	velocity.y = DIVE_UP_SPEED
+
+func _handle_sprint_and_stamina(delta):
+	"""
+	Handle sprint input and stamina system
+	Sprint has 3 states: normal walk, sprint, tactical sprint
+	"""
+	# Check if player wants to sprint
+	var wants_to_sprint = (
+		Input.is_action_pressed("sprint") and
+		Input.is_action_pressed("move_forward") and
+		movement_state == MovementState.GROUNDED  # Can only sprint when grounded
+	)
+
+	# Reset tactical sprint ability when sprint is first pressed
 	if Input.is_action_just_pressed("sprint"):
 		can_tactical_sprint = true
 
+	# Update sprint state
 	if wants_to_sprint:
 		is_sprinting = true
-		# Check if current weapon is reloading
+
+		# Check if weapon is reloading (blocks tactical sprint)
 		var is_reloading = false
 		if weapons[current_weapon_index] != null:
 			var current_weapon = weapons[current_weapon_index]
 			if current_weapon.get("is_reloading") != null:
 				is_reloading = current_weapon.is_reloading
 
-		# Can only tactical sprint if not reloading
+		# Tactical sprint requires stamina and not reloading
 		if stamina >= MIN_SPRINT_STAMINA and can_tactical_sprint and not is_reloading:
 			is_tactical_sprinting = true
 		else:
 			is_tactical_sprinting = false
-			if is_reloading:
-				# Allow normal sprint while reloading, but not tactical sprint
-				pass
-			else:
+			if not is_reloading:
 				can_tactical_sprint = false
 	else:
 		is_sprinting = false
 		is_tactical_sprinting = false
 		can_tactical_sprint = true
 
+	# Stamina drain and regen
 	if is_tactical_sprinting:
+		# Drain stamina
 		stamina = max(0, stamina - STAMINA_DRAIN_RATE * delta)
 		time_since_sprint = 0.0
+
+		# Check if stamina depleted
 		if stamina < MIN_SPRINT_STAMINA:
 			can_tactical_sprint = false
 	else:
+		# Regenerate stamina after delay
 		time_since_sprint += delta
 		if time_since_sprint >= STAMINA_REGEN_DELAY:
 			stamina = min(MAX_STAMINA, stamina + STAMINA_REGEN_RATE * delta)
 			if stamina >= MAX_STAMINA:
 				can_tactical_sprint = true
 
+	# Update stamina bar
 	stamina_bar.value = stamina
 
+func _update_camera_fov(delta):
+	"""Update camera field of view based on movement state"""
 	var target_fov = NORMAL_FOV
+
+	# Priority order for FOV
 	if is_tactical_sprinting:
 		target_fov = TACTICAL_SPRINT_FOV
-	elif is_sliding:
+	elif movement_state == MovementState.SLIDING:
 		target_fov = SLIDE_FOV
 	elif is_sprinting:
 		target_fov = SPRINT_FOV
+
+	# Smooth transition
 	camera.fov = lerp(camera.fov, target_fov, FOV_TRANSITION_SPEED * delta)
 
-	time_since_last_jump += delta
-	if time_since_last_jump >= JUMP_RECOVERY_TIME:
-		consecutive_jumps = 0
-
-	if Input.is_action_pressed("jump") and is_on_floor() and not is_crouching and not is_prone and not is_diving:
-		if is_sliding:
-			is_sliding = false
-
-		var fatigue_multiplier = 1.0
-		if consecutive_jumps >= JUMP_FATIGUE_THRESHOLD:
-			var excess_jumps = consecutive_jumps - JUMP_FATIGUE_THRESHOLD
-			fatigue_multiplier = max(0.3, 1.0 - (excess_jumps * JUMP_FATIGUE_PENALTY))
-
-		velocity.y = JUMP_VELOCITY * fatigue_multiplier
-		consecutive_jumps += 1
-		time_since_last_jump = 0.0
-
+func _process_movement(delta):
+	"""
+	Process horizontal movement based on current state
+	Handles acceleration, deceleration, and state-specific movement
+	"""
 	var input_dir = Input.get_vector("move_left", "move_right", "move_forward", "move_back")
 
-	if is_sliding:
+	# DASHING state - override with dash velocity
+	if movement_state == MovementState.DASHING:
+		velocity.x = dash_direction.x * DASH_SPEED
+		velocity.z = dash_direction.z * DASH_SPEED
+		return
+
+	# SLIDING state - apply friction
+	if movement_state == MovementState.SLIDING:
 		var slide_vel = Vector3(velocity.x, 0, velocity.z)
 		var slide_speed = slide_vel.length()
+
 		if slide_speed > 0:
 			var slide_dir = slide_vel.normalized()
-			var new_speed = max(0, slide_speed - SLIDE_FRICTION * delta)
+			var friction = SLIDE_FRICTION
+
+			# Reduce friction during speed boost
+			if speed_boost_active:
+				friction /= 2.0
+
+			var new_speed = max(0, slide_speed - friction * delta)
 			velocity.x = slide_dir.x * new_speed
 			velocity.z = slide_dir.z * new_speed
+		return
+
+	# All other states - normal movement with acceleration
+
+	# Determine target speed based on state
+	var current_speed = _get_movement_speed()
+
+	# Apply speed boost multiplier
+	if speed_boost_active:
+		current_speed *= SPEED_BOOST_MULTIPLIER
+
+	# Air control (reduced acceleration/deceleration in air)
+	var accel = ACCELERATION if is_on_floor() else ACCELERATION * AIR_CONTROL
+	var friction = DECELERATION if is_on_floor() else DECELERATION * AIR_CONTROL
+
+	# Current horizontal velocity
+	var current_vel = Vector3(velocity.x, 0, velocity.z)
+
+	# Apply movement or friction
+	if input_dir.length() > 0:
+		# Accelerate toward target velocity
+		var wish_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
+		var target_vel = wish_dir * current_speed
+		var new_vel = current_vel.lerp(target_vel, accel * delta)
+		velocity.x = new_vel.x
+		velocity.z = new_vel.z
 	else:
-		var current_speed = SPEED
-		if is_prone:
-			current_speed = PRONE_SPEED
-		elif is_crouching:
-			current_speed = CROUCH_SPEED
-		elif is_tactical_sprinting:
-			current_speed = TACTICAL_SPRINT_SPEED
-		elif is_sprinting:
-			current_speed = SPRINT_SPEED
-		var accel = ACCELERATION if is_on_floor() else ACCELERATION * AIR_CONTROL
-		var friction = DECELERATION if is_on_floor() else DECELERATION * AIR_CONTROL
+		# Decelerate to zero
+		current_vel = current_vel.move_toward(Vector3.ZERO, friction * delta)
+		velocity.x = current_vel.x
+		velocity.z = current_vel.z
 
-		var current_vel = Vector3(velocity.x, 0, velocity.z)
-		var friction_amount = friction * delta
-
-		if input_dir.length() > 0:
-			var wish_dir = (transform.basis * Vector3(input_dir.x, 0, input_dir.y)).normalized()
-			var target_vel = wish_dir * current_speed
-
-			var new_vel = current_vel.lerp(target_vel, accel * delta)
-			velocity.x = new_vel.x
-			velocity.z = new_vel.z
-		else:
-			current_vel = current_vel.move_toward(Vector3.ZERO, friction_amount)
-			velocity.x = current_vel.x
-			velocity.z = current_vel.z
-
-	move_and_slide()
-
-	# Update crosshair based on weapon spread
-	if crosshair_top and crosshair_bottom and crosshair_left and crosshair_right:
-		var gap = 2.0  # Base gap from center
-		var line_length = 8.0  # Length of each line
-
-		# Get current weapon's total spread (including movement) and scale it for visibility
-		if weapons[current_weapon_index] != null:
-			var current_weapon = weapons[current_weapon_index]
-			if current_weapon.has_method("get_total_spread"):
-				var weapon_spread = current_weapon.get_total_spread()
-				# Scale spread to pixels (spread is in radians, multiply by large factor for visibility)
-				gap += weapon_spread * 500.0  # Adjust multiplier to taste
-
-		# Update crosshair line positions with smooth interpolation
-		var current_top_gap = -crosshair_top.offset_bottom
-		var new_gap = lerp(current_top_gap, gap, 20.0 * delta)
-
-		# Top line
-		crosshair_top.offset_top = -(new_gap + line_length)
-		crosshair_top.offset_bottom = -new_gap
-
-		# Bottom line
-		crosshair_bottom.offset_top = new_gap
-		crosshair_bottom.offset_bottom = new_gap + line_length
-
-		# Left line
-		crosshair_left.offset_left = -(new_gap + line_length)
-		crosshair_left.offset_right = -new_gap
-
-		# Right line
-		crosshair_right.offset_left = new_gap
-		crosshair_right.offset_right = new_gap + line_length
-
-func handle_crouch(delta):
-	var horizontal_speed = Vector3(velocity.x, 0, velocity.z).length()
-
-	if Input.is_action_just_pressed("prone") and is_on_floor() and not is_sliding:
-		if is_prone:
-			is_prone = false
-			if not check_ceiling():
-				is_crouching = false
+func _get_movement_speed() -> float:
+	"""Get current movement speed based on state"""
+	match movement_state:
+		MovementState.PRONE:
+			return PRONE_SPEED
+		MovementState.CROUCHING:
+			return CROUCH_SPEED
+		_:
+			# GROUNDED or AIRBORNE
+			if is_tactical_sprinting:
+				return TACTICAL_SPRINT_SPEED
+			elif is_sprinting:
+				return SPRINT_SPEED
 			else:
-				is_crouching = true
-		elif is_sprinting:
-			# Dolphin dive
-			is_diving = true
-			is_sprinting = false
-			is_tactical_sprinting = false
-			var dive_direction = -transform.basis.z
-			velocity.x = dive_direction.x * DIVE_FORWARD_SPEED
-			velocity.z = dive_direction.z * DIVE_FORWARD_SPEED
-			velocity.y = DIVE_UP_SPEED
-		else:
-			is_prone = true
-			is_crouching = false
+				return SPEED
 
-	if Input.is_action_just_pressed("crouch") and is_on_floor() and not is_prone:
-		if horizontal_speed >= SLIDE_SPEED_THRESHOLD:
-			is_sliding = true
-			is_crouching = false
-		else:
-			is_crouching = true
-			is_sliding = false
-
-	if is_sliding:
-		if horizontal_speed < SLIDE_SPEED_THRESHOLD:
-			is_sliding = false
-			if Input.is_action_pressed("crouch"):
-				is_crouching = true
-			else:
-				# Check if there's a ceiling - if so, stay crouched
-				if check_ceiling():
-					is_crouching = true
-				else:
-					is_crouching = false
-
-	if Input.is_action_just_released("crouch") and not is_sliding and not is_prone:
-		if not check_ceiling():
-			is_crouching = false
-
-	if is_crouching and not is_sliding and not is_prone and not Input.is_action_pressed("crouch"):
-		if not check_ceiling():
-			is_crouching = false
-
+func _update_stance(delta):
+	"""
+	Update player collision height and camera position based on movement state
+	Smoothly transitions between standing, crouching, and prone
+	"""
 	var target_height = NORMAL_HEIGHT
 	var target_camera_y = NORMAL_CAMERA_Y
-	if is_prone or is_diving:
-		target_height = PRONE_HEIGHT
-		target_camera_y = PRONE_CAMERA_Y
-	elif is_crouching or is_sliding:
-		target_height = CROUCH_HEIGHT
-		target_camera_y = CROUCH_CAMERA_Y
 
+	# Determine target based on state
+	match movement_state:
+		MovementState.PRONE, MovementState.DIVING:
+			target_height = PRONE_HEIGHT
+			target_camera_y = PRONE_CAMERA_Y
+		MovementState.CROUCHING, MovementState.SLIDING:
+			target_height = CROUCH_HEIGHT
+			target_camera_y = CROUCH_CAMERA_Y
+
+	# Get collision shape
 	var shape = collision_shape.shape as CapsuleShape3D
-	var transition_speed = CROUCH_TRANSITION_SPEED
-	if shape:
-		if abs(shape.height - PRONE_HEIGHT) < 0.3 or abs(target_height - PRONE_HEIGHT) < 0.1:
-			transition_speed = PRONE_TRANSITION_SPEED
-		shape.height = lerp(shape.height, target_height, transition_speed * delta)
+	if not shape:
+		return
 
+	# Use slower transition speed for prone
+	var transition_speed = CROUCH_TRANSITION_SPEED
+	if abs(shape.height - PRONE_HEIGHT) < 0.3 or abs(target_height - PRONE_HEIGHT) < 0.1:
+		transition_speed = PRONE_TRANSITION_SPEED
+
+	# Smoothly transition
+	shape.height = lerp(shape.height, target_height, transition_speed * delta)
 	camera.position.y = lerp(camera.position.y, target_camera_y, transition_speed * delta)
 
-func check_ceiling() -> bool:
+func _check_ceiling() -> bool:
+	"""Check if there's a ceiling above preventing standing up"""
 	var space_state = get_world_3d().direct_space_state
-	var query = PhysicsRayQueryParameters3D.create(global_position, global_position + Vector3.UP * NORMAL_HEIGHT)
+	var query = PhysicsRayQueryParameters3D.create(
+		global_position,
+		global_position + Vector3.UP * NORMAL_HEIGHT
+	)
 	query.exclude = [self]
 	var result = space_state.intersect_ray(query)
 	return result.size() > 0
 
+##############################################################################
+# ABILITY SYSTEM
+##############################################################################
+
+func _update_ability_cooldowns(delta):
+	"""Update cooldown timers for all abilities"""
+	# Dash cooldown
+	if dash_cooldown_timer > 0.0:
+		dash_cooldown_timer = max(0.0, dash_cooldown_timer - delta)
+
+	# Speed boost cooldown
+	if speed_boost_cooldown > 0.0:
+		speed_boost_cooldown = max(0.0, speed_boost_cooldown - delta)
+
+	# Speed boost duration
+	if speed_boost_active:
+		speed_boost_timer = max(0.0, speed_boost_timer - delta)
+		if speed_boost_timer == 0.0:
+			speed_boost_active = false
+
+	# Update speed boost indicator
+	speed_boost_indicator.visible = speed_boost_active
+
+func use_tactical_ability():
+	"""Activate the selected tactical ability (Q key)"""
+	if selected_tactical == TacticalAbility.SPEED_BOOST:
+		# Check cooldown and not already active
+		if speed_boost_cooldown <= 0.0 and not speed_boost_active:
+			speed_boost_active = true
+			speed_boost_timer = SPEED_BOOST_DURATION
+			speed_boost_cooldown = SPEED_BOOST_COOLDOWN
+
+func _on_ability_selected(ability: Ability):
+	"""Called when player selects a movement ability from the menu"""
+	selected_ability = ability
+	movement_ability_selected = true
+	print("Selected movement ability: ", Ability.keys()[ability])
+	_check_abilities_complete()
+
+func _on_tactical_selected(tactical: TacticalAbility):
+	"""Called when player selects a tactical ability from the menu"""
+	selected_tactical = tactical
+	tactical_ability_selected = true
+	print("Selected tactical ability: ", TacticalAbility.keys()[tactical])
+	_check_abilities_complete()
+
+func _check_abilities_complete():
+	"""Close ability menu when both abilities have been selected"""
+	if movement_ability_selected and tactical_ability_selected:
+		if not abilities_selected:
+			abilities_selected = true
+			ability_menu.visible = false
+			Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+##############################################################################
+# HUD & UI
+##############################################################################
+
+func _update_hud(delta):
+	"""Update all HUD elements"""
+	_update_ability_hud()
+	_update_crosshair(delta)
+
+func _update_ability_hud():
+	"""Update ability cooldown labels"""
+	# Movement ability HUD
+	if ability_cooldown_label:
+		if selected_ability == Ability.DASH:
+			if dash_cooldown_timer > 0.0:
+				ability_cooldown_label.text = "Dash: %.1fs" % dash_cooldown_timer
+			else:
+				ability_cooldown_label.text = "Dash: Ready"
+		elif selected_ability == Ability.DOUBLE_JUMP:
+			if ability_used:
+				ability_cooldown_label.text = "Double Jump: Used"
+			else:
+				ability_cooldown_label.text = "Double Jump: Ready"
+		else:
+			ability_cooldown_label.text = ""
+
+	# Tactical ability HUD
+	if tactical_cooldown_label:
+		if selected_tactical == TacticalAbility.SPEED_BOOST:
+			if speed_boost_cooldown > 0.0:
+				tactical_cooldown_label.text = "Speed Boost: %.1fs" % speed_boost_cooldown
+			else:
+				tactical_cooldown_label.text = "Speed Boost: Ready"
+		else:
+			tactical_cooldown_label.text = ""
+
+func _update_crosshair(delta):
+	"""Update dynamic crosshair based on weapon spread"""
+	if not crosshair_top or not crosshair_bottom or not crosshair_left or not crosshair_right:
+		return
+
+	var gap = 2.0  # Base gap from center
+	var line_length = 8.0  # Length of each line
+
+	# Get current weapon's spread and add to gap
+	if weapons[current_weapon_index] != null:
+		var current_weapon = weapons[current_weapon_index]
+		if current_weapon.has_method("get_total_spread"):
+			var weapon_spread = current_weapon.get_total_spread()
+			# Scale spread to pixels (multiply by factor for visibility)
+			gap += weapon_spread * 500.0
+
+	# Smooth transition
+	var current_gap = -crosshair_top.offset_bottom
+	var new_gap = lerp(current_gap, gap, 20.0 * delta)
+
+	# Update crosshair line positions
+	crosshair_top.offset_top = -(new_gap + line_length)
+	crosshair_top.offset_bottom = -new_gap
+
+	crosshair_bottom.offset_top = new_gap
+	crosshair_bottom.offset_bottom = new_gap + line_length
+
+	crosshair_left.offset_left = -(new_gap + line_length)
+	crosshair_left.offset_right = -new_gap
+
+	crosshair_right.offset_left = new_gap
+	crosshair_right.offset_right = new_gap + line_length
+
 func get_base_fov() -> float:
+	"""Get base FOV for weapon ADS system"""
 	if is_tactical_sprinting:
 		return TACTICAL_SPRINT_FOV
-	elif is_sliding:
+	elif movement_state == MovementState.SLIDING:
 		return SLIDE_FOV
 	elif is_sprinting:
 		return SPRINT_FOV
 	else:
 		return NORMAL_FOV
 
+func toggle_inventory():
+	"""Toggle inventory panel visibility"""
+	inventory_open = !inventory_open
+	inventory_panel.visible = inventory_open
+
+	# Toggle mouse mode
+	if inventory_open:
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		_update_inventory_ui()
+	else:
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func _update_inventory_ui():
+	"""Update inventory panel with current weapon info"""
+	# Update Primary 1 slot
+	var primary1_label = inventory_panel.get_node("VBoxContainer/Primary1/WeaponName")
+	_update_weapon_slot_ui(primary1_label, 0)
+
+	# Update Primary 2 slot
+	var primary2_label = inventory_panel.get_node("VBoxContainer/Primary2/WeaponName")
+	_update_weapon_slot_ui(primary2_label, 1)
+
+	# Update Secondary slot
+	var secondary_label = inventory_panel.get_node("VBoxContainer/Secondary/WeaponName")
+	_update_weapon_slot_ui(secondary_label, 2)
+
+	# Update Melee slot (no ammo display)
+	var melee_label = inventory_panel.get_node("VBoxContainer/Melee/WeaponName")
+	if weapons[3] != null:
+		var weapon_name = weapons[3].get("WEAPON_NAME") if weapons[3].get("WEAPON_NAME") != null else "Unknown"
+		melee_label.text = weapon_name
+	else:
+		melee_label.text = "Empty"
+
+func _update_weapon_slot_ui(label: Label, slot: int):
+	"""Helper to update a weapon slot UI label"""
+	if weapons[slot] != null:
+		var weapon_name = weapons[slot].get("WEAPON_NAME") if weapons[slot].get("WEAPON_NAME") != null else "Unknown"
+		var ammo = ""
+		if weapons[slot].get("current_ammo") != null and weapons[slot].get("MAX_AMMO") != null:
+			ammo = " (%d/%d)" % [weapons[slot].current_ammo, weapons[slot].MAX_AMMO]
+		label.text = weapon_name + ammo
+	else:
+		label.text = "Empty"
+
+##############################################################################
+# WEAPON MANAGEMENT
+##############################################################################
+
 func switch_weapon(weapon_index: int):
-	# Check if weapon exists in that slot
+	"""Switch to weapon in specified slot"""
+	# Validate slot
 	if weapon_index < 0 or weapon_index >= weapons.size():
 		return
 
+	# Check if weapon exists in slot
 	if weapons[weapon_index] == null:
 		return
 
@@ -397,6 +892,7 @@ func switch_weapon(weapon_index: int):
 	weapons[current_weapon_index].visible = true
 
 func drop_current_weapon():
+	"""Drop currently equipped weapon into the world"""
 	# Can't drop knife (melee)
 	if current_weapon_index == 3:
 		return
@@ -407,27 +903,20 @@ func drop_current_weapon():
 
 	var current_weapon = weapons[current_weapon_index]
 
-	# Get weapon type and ammo
-	var weapon_type = ""
+	# Get weapon data
+	var weapon_type = get_weapon_type_from_name(current_weapon.name)
 	var ammo = 0
+	if current_weapon.get("current_ammo") != null:
+		ammo = current_weapon.current_ammo
 
-	if current_weapon.has_method("get"):
-		weapon_type = get_weapon_type_from_name(current_weapon.name)
-		if current_weapon.get("current_ammo") != null:
-			ammo = current_weapon.current_ammo
-
-	# Create weapon pickup in world
+	# Create pickup in world
 	var pickup = weapon_pickup_scene.instantiate()
 	get_parent().add_child(pickup)
 
-	# Get camera look direction
+	# Position in front of camera
 	var look_direction = -camera.global_transform.basis.z
-
-	# Position it in front of camera
 	pickup.global_position = camera.global_position + look_direction * 2.0
 	pickup.set_weapon_data(weapon_type, ammo)
-
-	# Add velocity based on look direction
 	pickup.linear_velocity = look_direction * 8.0
 
 	# Remove weapon from inventory
@@ -435,14 +924,15 @@ func drop_current_weapon():
 	weapons[current_weapon_index] = null
 
 	# Switch to next available weapon
-	find_next_available_weapon()
+	_find_next_available_weapon()
 
-	# Update inventory if open
+	# Update UI if open
 	if inventory_open:
-		update_inventory_ui()
+		_update_inventory_ui()
 
 func pickup_nearest_weapon():
-	# Check if looking directly at a weapon pickup
+	"""Pick up weapon that player is looking at"""
+	# Check if raycast is hitting a weapon pickup
 	if not pickup_raycast.is_colliding():
 		return
 
@@ -455,7 +945,7 @@ func pickup_nearest_weapon():
 	var ammo = pickup_weapon.get_ammo()
 
 	# Determine which slot to put it in
-	var slot = get_slot_for_weapon_type(weapon_type)
+	var slot = _get_slot_for_weapon_type(weapon_type)
 
 	# If slot already has a weapon, swap them
 	if weapons[slot] != null:
@@ -465,60 +955,30 @@ func pickup_nearest_weapon():
 		if current_weapon.get("current_ammo") != null:
 			current_ammo = current_weapon.current_ammo
 
-		# Update the pickup to have the old weapon's data
+		# Update pickup with old weapon
 		pickup_weapon.set_weapon_data(current_weapon_type, current_ammo)
 
-		# Remove old weapon from inventory
+		# Remove old weapon
 		current_weapon.queue_free()
 		weapons[slot] = null
 	else:
-		# No weapon in slot, just remove the pickup
+		# No weapon in slot, remove pickup
 		pickup_weapon.queue_free()
 		if pickup_weapon in nearby_weapons:
 			nearby_weapons.erase(pickup_weapon)
 
-	# Create new weapon instance
-	create_weapon_in_slot(slot, weapon_type, ammo)
+	# Create new weapon in slot
+	_create_weapon_in_slot(slot, weapon_type, ammo)
 
 	# Switch to picked up weapon
 	switch_weapon(slot)
 
-	# Update inventory if open
+	# Update UI if open
 	if inventory_open:
-		update_inventory_ui()
-
-func get_weapon_type_from_name(weapon_name: String) -> String:
-	if "Weapon" in weapon_name:
-		return "ak47"
-	elif "AR15" in weapon_name:
-		return "ar15"
-	elif "Shotgun" in weapon_name:
-		return "shotgun"
-	elif "SMG" in weapon_name:
-		return "smg"
-	elif "Sniper" in weapon_name:
-		return "sniper"
-	elif "Pistol" in weapon_name:
-		return "pistol"
-	elif "Knife" in weapon_name:
-		return "knife"
-	return "ak47"
-
-func get_slot_for_weapon_type(weapon_type: String) -> int:
-	# Primary weapons (AK-47, AR-15, Shotgun, SMG, Sniper) go to slot 0 or 1
-	if weapon_type in ["ak47", "ar15", "shotgun", "smg", "sniper"]:
-		# Try slot 0 first, then slot 1
-		if weapons[0] == null:
-			return 0
-		else:
-			return 1
-	elif weapon_type == "pistol":
-		return 2
-	elif weapon_type == "knife":
-		return 3
-	return 0
+		_update_inventory_ui()
 
 func drop_weapon_in_slot(slot: int):
+	"""Drop weapon from specific inventory slot"""
 	if weapons[slot] == null:
 		return
 
@@ -532,7 +992,7 @@ func drop_weapon_in_slot(slot: int):
 	var pickup = weapon_pickup_scene.instantiate()
 	get_parent().add_child(pickup)
 
-	# Get camera look direction
+	# Position and throw
 	var look_direction = -camera.global_transform.basis.z
 	pickup.global_position = camera.global_position + look_direction * 2.0
 	pickup.set_weapon_data(weapon_type, ammo)
@@ -542,36 +1002,62 @@ func drop_weapon_in_slot(slot: int):
 	weapon.queue_free()
 	weapons[slot] = null
 
-	# Update inventory if open
+	# Update UI if open
 	if inventory_open:
-		update_inventory_ui()
+		_update_inventory_ui()
 
-func create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
+func get_weapon_type_from_name(weapon_name: String) -> String:
+	"""Convert weapon node name to weapon type string"""
+	if "Weapon" in weapon_name: return "ak47"
+	elif "AR15" in weapon_name: return "ar15"
+	elif "Shotgun" in weapon_name: return "shotgun"
+	elif "SMG" in weapon_name: return "smg"
+	elif "Sniper" in weapon_name: return "sniper"
+	elif "Pistol" in weapon_name: return "pistol"
+	elif "Knife" in weapon_name: return "knife"
+	return "ak47"
+
+func _get_slot_for_weapon_type(weapon_type: String) -> int:
+	"""Determine which inventory slot a weapon type should go in"""
+	# Primary weapons go to slot 0 or 1
+	if weapon_type in ["ak47", "ar15", "shotgun", "smg", "sniper"]:
+		return 0 if weapons[0] == null else 1
+	elif weapon_type == "pistol":
+		return 2
+	elif weapon_type == "knife":
+		return 3
+	return 0
+
+func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
+	"""Create a weapon instance and add to inventory slot"""
 	var weapon_scene
 	var weapon_name = ""
 
-	if weapon_type == "ak47":
-		weapon_scene = load("res://weapon.tscn")
-		weapon_name = "Weapon" if slot == 0 else "Weapon2"
-	elif weapon_type == "ar15":
-		weapon_scene = load("res://ar15.tscn")
-		weapon_name = "AR15"
-	elif weapon_type == "shotgun":
-		weapon_scene = load("res://shotgun.tscn")
-		weapon_name = "Shotgun"
-	elif weapon_type == "smg":
-		weapon_scene = load("res://smg.tscn")
-		weapon_name = "SMG"
-	elif weapon_type == "sniper":
-		weapon_scene = load("res://sniper.tscn")
-		weapon_name = "Sniper"
-	elif weapon_type == "pistol":
-		weapon_scene = load("res://pistol.tscn")
-		weapon_name = "Pistol"
-	elif weapon_type == "knife":
-		weapon_scene = load("res://knife.tscn")
-		weapon_name = "Knife"
+	# Map weapon type to scene and name
+	match weapon_type:
+		"ak47":
+			weapon_scene = load("res://weapon.tscn")
+			weapon_name = "Weapon" if slot == 0 else "Weapon2"
+		"ar15":
+			weapon_scene = load("res://ar15.tscn")
+			weapon_name = "AR15"
+		"shotgun":
+			weapon_scene = load("res://shotgun.tscn")
+			weapon_name = "Shotgun"
+		"smg":
+			weapon_scene = load("res://smg.tscn")
+			weapon_name = "SMG"
+		"sniper":
+			weapon_scene = load("res://sniper.tscn")
+			weapon_name = "Sniper"
+		"pistol":
+			weapon_scene = load("res://pistol.tscn")
+			weapon_name = "Pistol"
+		"knife":
+			weapon_scene = load("res://knife.tscn")
+			weapon_name = "Knife"
 
+	# Instantiate and add to camera
 	if weapon_scene:
 		var weapon = weapon_scene.instantiate()
 		weapon.name = weapon_name
@@ -580,8 +1066,8 @@ func create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
 			weapon.current_ammo = ammo
 		weapons[slot] = weapon
 
-func find_next_available_weapon():
-	# Try to find next available weapon
+func _find_next_available_weapon():
+	"""Find and switch to next available weapon after dropping current"""
 	for i in range(4):
 		if weapons[i] != null:
 			switch_weapon(i)
@@ -590,75 +1076,31 @@ func find_next_available_weapon():
 	# No weapons available
 	current_weapon_index = -1
 
+##############################################################################
+# SIGNAL CALLBACKS
+##############################################################################
+
 func _on_pickup_area_entered(body):
+	"""Called when a weapon pickup enters the pickup area"""
 	if body.is_in_group("weapon_pickup") or body.has_method("get_weapon_type"):
 		nearby_weapons.append(body)
 
 func _on_pickup_area_exited(body):
+	"""Called when a weapon pickup exits the pickup area"""
 	if body in nearby_weapons:
 		nearby_weapons.erase(body)
 
-func toggle_inventory():
-	inventory_open = !inventory_open
-	inventory_panel.visible = inventory_open
-
-	# Toggle mouse mode
-	if inventory_open:
-		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-		update_inventory_ui()
-	else:
-		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
-
-func update_inventory_ui():
-	# Update Primary 1
-	var primary1_label = inventory_panel.get_node("VBoxContainer/Primary1/WeaponName")
-	if weapons[0] != null:
-		var weapon_name = weapons[0].get("WEAPON_NAME") if weapons[0].get("WEAPON_NAME") != null else "Unknown"
-		var ammo = ""
-		if weapons[0].get("current_ammo") != null and weapons[0].get("MAX_AMMO") != null:
-			ammo = " (" + str(weapons[0].current_ammo) + "/" + str(weapons[0].MAX_AMMO) + ")"
-		primary1_label.text = weapon_name + ammo
-	else:
-		primary1_label.text = "Empty"
-
-	# Update Primary 2
-	var primary2_label = inventory_panel.get_node("VBoxContainer/Primary2/WeaponName")
-	if weapons[1] != null:
-		var weapon_name = weapons[1].get("WEAPON_NAME") if weapons[1].get("WEAPON_NAME") != null else "Unknown"
-		var ammo = ""
-		if weapons[1].get("current_ammo") != null and weapons[1].get("MAX_AMMO") != null:
-			ammo = " (" + str(weapons[1].current_ammo) + "/" + str(weapons[1].MAX_AMMO) + ")"
-		primary2_label.text = weapon_name + ammo
-	else:
-		primary2_label.text = "Empty"
-
-	# Update Secondary
-	var secondary_label = inventory_panel.get_node("VBoxContainer/Secondary/WeaponName")
-	if weapons[2] != null:
-		var weapon_name = weapons[2].get("WEAPON_NAME") if weapons[2].get("WEAPON_NAME") != null else "Unknown"
-		var ammo = ""
-		if weapons[2].get("current_ammo") != null and weapons[2].get("MAX_AMMO") != null:
-			ammo = " (" + str(weapons[2].current_ammo) + "/" + str(weapons[2].MAX_AMMO) + ")"
-		secondary_label.text = weapon_name + ammo
-	else:
-		secondary_label.text = "Empty"
-
-	# Update Melee
-	var melee_label = inventory_panel.get_node("VBoxContainer/Melee/WeaponName")
-	if weapons[3] != null:
-		var weapon_name = weapons[3].get("WEAPON_NAME") if weapons[3].get("WEAPON_NAME") != null else "Unknown"
-		melee_label.text = weapon_name
-	else:
-		melee_label.text = "Empty"
-
 func _on_drop_slot_0():
+	"""Drop weapon from primary slot 1"""
 	if weapons[0] != null:
 		drop_weapon_in_slot(0)
 
 func _on_drop_slot_1():
+	"""Drop weapon from primary slot 2"""
 	if weapons[1] != null:
 		drop_weapon_in_slot(1)
 
 func _on_drop_slot_2():
+	"""Drop weapon from secondary slot"""
 	if weapons[2] != null:
 		drop_weapon_in_slot(2)

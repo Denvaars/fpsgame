@@ -296,11 +296,6 @@ func shoot():
 	# Accumulate spread from continuous shooting
 	current_spread = min(current_spread + DURATION_SPREAD_STRENGTH, MAX_SPREAD)
 
-	# Tell other players we shot (muzzle flash) - only if this is our weapon
-	var player_parent = get_parent()
-	if player_parent and player_parent.is_multiplayer_authority():
-		_show_shot_effect.rpc()
-
 func _apply_recoil():
 	"""Add recoil to target (will be smoothly applied over frames)"""
 	# LESS recoil when hipfiring, MORE when aiming
@@ -375,20 +370,20 @@ func _handle_bullet_impact(result: Dictionary):
 
 	# Check if we hit a player
 	if collider.has_method("take_damage"):
-		# Send damage to the victim's client via RPC
-		collider.receive_damage.rpc(DAMAGE)
-		print("Hit player: ", collider.name, " for ", DAMAGE, " damage")
+		# Make sure we didn't hit ourselves
+		var player_parent = camera.get_parent()
+		if collider != player_parent:
+			# Send damage to the victim's client via RPC
+			collider.receive_damage.rpc(DAMAGE)
+			print("Hit player: ", collider.name, " for ", DAMAGE, " damage")
+		else:
+			print("Prevented self-damage")
 	else:
 		# Hit a surface - create bullet hole
 		print("Hit: ", collider.name, " at ", hit_point)
 
-		# Create bullet hole decal locally
+		# Create bullet hole decal
 		_create_bullet_hole(hit_point, hit_normal)
-
-		# Tell other players to show bullet hole - only if this is our weapon
-		var player_parent = get_parent()
-		if player_parent and player_parent.is_multiplayer_authority():
-			_show_bullet_impact.rpc(hit_point, hit_normal)
 
 func _create_bullet_hole(hit_point: Vector3, hit_normal: Vector3):
 	"""Create a bullet hole decal at impact point"""

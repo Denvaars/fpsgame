@@ -281,6 +281,11 @@ func shoot():
 	# Show muzzle flash
 	_show_muzzle_flash()
 
+	# Tell other players we shot
+	var player_parent = camera.get_parent()
+	if player_parent and player_parent.is_multiplayer_authority():
+		_show_shot_effect.rpc()
+
 	# Perform raycast with spread
 	_fire_bullet()
 
@@ -359,11 +364,22 @@ func _handle_bullet_impact(result: Dictionary):
 	var hit_normal = result.normal
 	var collider = result.collider
 
-	# TODO: Apply damage to collider if it has health
-	print("Hit: ", collider.name, " at ", hit_point)
+	# Check if we hit a player
+	if collider.has_method("take_damage"):
+		# Send damage to the victim's client via RPC
+		collider.receive_damage.rpc(DAMAGE)
+		print("Hit player: ", collider.name, " for ", DAMAGE, " damage")
+	else:
+		# Hit a surface - create bullet hole
+		print("Hit: ", collider.name, " at ", hit_point)
 
-	# Create bullet hole decal
-	_create_bullet_hole(hit_point, hit_normal)
+		# Create bullet hole decal
+		_create_bullet_hole(hit_point, hit_normal)
+
+		# Tell other players about the impact
+		var player_parent = camera.get_parent()
+		if player_parent and player_parent.is_multiplayer_authority():
+			_show_bullet_impact.rpc(hit_point, hit_normal)
 
 func _create_bullet_hole(hit_point: Vector3, hit_normal: Vector3):
 	"""Create a bullet hole decal at impact point"""
@@ -532,3 +548,29 @@ func _update_hud():
 	# Update weapon name
 	if weapon_name_label:
 		weapon_name_label.text = WEAPON_NAME
+
+##############################################################################
+# MULTIPLAYER SYNCHRONIZATION
+##############################################################################
+
+@rpc("any_peer", "call_local", "unreliable")
+func _show_shot_effect():
+	"""Sync muzzle flash across network"""
+	var player_parent = camera.get_parent()
+	if player_parent and player_parent.is_multiplayer_authority():
+		return  # Don't show twice on shooter
+
+	if muzzle_flash:
+		muzzle_flash.visible = true
+		await get_tree().create_timer(0.05).timeout
+		if muzzle_flash:
+			muzzle_flash.visible = false
+
+@rpc("any_peer", "call_local", "unreliable")
+func _show_bullet_impact(hit_point: Vector3, hit_normal: Vector3):
+	"""Sync bullet impacts across network"""
+	var player_parent = camera.get_parent()
+	if player_parent and player_parent.is_multiplayer_authority():
+		return  # Don't show twice on shooter
+
+	_create_bullet_hole(hit_point, hit_normal)

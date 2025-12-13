@@ -11,9 +11,13 @@ config_version=5
 [application]
 
 config/name="fpstest"
-run/main_scene="res://test_level.tscn"
+run/main_scene="res://network_menu.tscn"
 config/features=PackedStringArray("4.5", "Forward Plus")
 config/icon="res://icon.svg"
+
+[autoload]
+
+MultiplayerManager="*res://multiplayer_manager.gd"
 
 [input]
 

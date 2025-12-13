@@ -275,17 +275,22 @@ func shoot():
 	time_since_last_shot = 0.0  # Reset recovery timer
 	current_ammo -= 1
 
-	# Apply recoil
+	# Apply recoil (local only)
 	_apply_recoil()
 
-	# Show muzzle flash
+	# Show muzzle flash locally
 	_show_muzzle_flash()
 
-	# Perform raycast with spread
+	# Perform raycast with spread (local only - server will validate)
 	_fire_bullet()
 
 	# Accumulate spread from continuous shooting
 	current_spread = min(current_spread + DURATION_SPREAD_STRENGTH, MAX_SPREAD)
+
+	# Tell other players we shot (muzzle flash) - only if this is our weapon
+	var player_parent = get_parent()
+	if player_parent and player_parent.is_multiplayer_authority():
+		_show_shot_effect.rpc()
 
 func _apply_recoil():
 	"""Add recoil to target (will be smoothly applied over frames)"""
@@ -359,11 +364,22 @@ func _handle_bullet_impact(result: Dictionary):
 	var hit_normal = result.normal
 	var collider = result.collider
 
-	# TODO: Apply damage to collider if it has health
-	print("Hit: ", collider.name, " at ", hit_point)
+	# Check if we hit a player
+	if collider.has_method("take_damage"):
+		# Send damage to the victim's client via RPC
+		collider.receive_damage.rpc(DAMAGE)
+		print("Hit player: ", collider.name, " for ", DAMAGE, " damage")
+	else:
+		# Hit a surface - create bullet hole
+		print("Hit: ", collider.name, " at ", hit_point)
 
-	# Create bullet hole decal
-	_create_bullet_hole(hit_point, hit_normal)
+		# Create bullet hole decal locally
+		_create_bullet_hole(hit_point, hit_normal)
+
+		# Tell other players to show bullet hole - only if this is our weapon
+		var player_parent = get_parent()
+		if player_parent and player_parent.is_multiplayer_authority():
+			_show_bullet_impact.rpc(hit_point, hit_normal)
 
 func _create_bullet_hole(hit_point: Vector3, hit_normal: Vector3):
 	"""Create a bullet hole decal at impact point"""
@@ -532,3 +548,33 @@ func _update_hud():
 	# Update weapon name
 	if weapon_name_label:
 		weapon_name_label.text = WEAPON_NAME
+
+##############################################################################
+# MULTIPLAYER
+##############################################################################
+
+@rpc("any_peer", "call_local", "unreliable")
+func _show_shot_effect():
+	"""Show muzzle flash for other players"""
+	# Don't show effect twice on the shooter's screen
+	var player_parent = get_parent()
+	if player_parent and player_parent.is_multiplayer_authority():
+		return
+
+	# Show muzzle flash
+	if muzzle_flash:
+		muzzle_flash.visible = true
+		await get_tree().create_timer(0.05).timeout
+		if muzzle_flash:
+			muzzle_flash.visible = false
+
+@rpc("any_peer", "call_local", "unreliable")
+func _show_bullet_impact(hit_point: Vector3, hit_normal: Vector3):
+	"""Show bullet impact for other players"""
+	# Don't show impact twice on the shooter's screen
+	var player_parent = get_parent()
+	if player_parent and player_parent.is_multiplayer_authority():
+		return
+
+	# Create bullet hole
+	_create_bullet_hole(hit_point, hit_normal)

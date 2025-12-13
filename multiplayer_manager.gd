@@ -1,0 +1,221 @@
+##############################################################################
+# Multiplayer Manager
+# Handles all network connections, player spawning, and synchronization
+##############################################################################
+
+extends Node
+
+# Network configuration
+const DEFAULT_PORT = 7654
+const MAX_PLAYERS = 8
+
+# Player spawn points (we'll set these up later)
+var spawn_points = []
+
+# Track connected players
+var players = {}  # Dictionary of peer_id -> player_info
+
+# Signals for network events
+signal player_connected(peer_id, player_info)
+signal player_disconnected(peer_id)
+signal server_started
+signal server_stopped
+signal connected_to_server
+signal connection_failed
+signal disconnected_from_server
+
+##############################################################################
+# NETWORK SETUP
+##############################################################################
+
+func create_server(port: int = DEFAULT_PORT):
+	"""Create a server (host)"""
+	print("Attempting to create server on port ", port)
+
+	var peer = ENetMultiplayerPeer.new()
+
+	# Try to create server with better error handling
+	var error = peer.create_server(port, MAX_PLAYERS)
+
+	if error != OK:
+		var error_msg = "Failed to create server on port " + str(port) + ". Error code: " + str(error)
+		if error == ERR_ALREADY_IN_USE:
+			error_msg += " (Port already in use)"
+		elif error == ERR_CANT_CREATE:
+			error_msg += " (Cannot create - check firewall/permissions)"
+		push_error(error_msg)
+		print(error_msg)
+		return false
+
+	multiplayer.multiplayer_peer = peer
+
+	# Verify peer is valid
+	if not multiplayer.multiplayer_peer:
+		push_error("Failed to set multiplayer peer")
+		return false
+
+	# Connect signals
+	multiplayer.peer_connected.connect(_on_player_connected)
+	multiplayer.peer_disconnected.connect(_on_player_disconnected)
+
+	print("✓ Server successfully started on port ", port)
+	print("✓ Server ID: ", multiplayer.get_unique_id())
+	server_started.emit()
+
+	# Add host as player
+	_register_player(1)
+
+	return true
+
+func join_server(address: String, port: int = DEFAULT_PORT):
+	"""Join a server as client"""
+	print("Attempting to connect to ", address, ":", port)
+
+	var peer = ENetMultiplayerPeer.new()
+	var error = peer.create_client(address, port)
+
+	if error != OK:
+		var error_msg = "Failed to connect to " + address + ":" + str(port) + ". Error code: " + str(error)
+		push_error(error_msg)
+		print(error_msg)
+		connection_failed.emit()
+		return false
+
+	multiplayer.multiplayer_peer = peer
+
+	# Verify peer is valid
+	if not multiplayer.multiplayer_peer:
+		push_error("Failed to set multiplayer peer")
+		connection_failed.emit()
+		return false
+
+	# Connect signals
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+
+	print("✓ Connection initiated to ", address, ":", port)
+	return true
+
+func disconnect_from_network():
+	"""Disconnect from current network session"""
+	if multiplayer.multiplayer_peer:
+		multiplayer.multiplayer_peer.close()
+		multiplayer.multiplayer_peer = null
+		players.clear()
+		print("Disconnected from network")
+		disconnected_from_server.emit()
+
+##############################################################################
+# NETWORK CALLBACKS
+##############################################################################
+
+func _on_player_connected(id: int):
+	"""Called when a player connects to the server"""
+	print("Player ", id, " connected")
+
+	# Don't register the host again (they're already registered)
+	if id == 1:
+		return
+
+	_register_player(id)
+
+func _on_player_disconnected(id: int):
+	"""Called when a player disconnects from the server"""
+	print("Player ", id, " disconnected")
+
+	if players.has(id):
+		players.erase(id)
+		player_disconnected.emit(id)
+
+func _on_connected_to_server():
+	"""Called when this client successfully connects to server"""
+	print("Successfully connected to server")
+	connected_to_server.emit()
+
+	# Register this client
+	var my_id = multiplayer.get_unique_id()
+	_register_player(my_id)
+
+func _on_connection_failed():
+	"""Called when connection attempt fails"""
+	print("Failed to connect to server")
+	connection_failed.emit()
+
+func _on_server_disconnected():
+	"""Called when disconnected from server"""
+	print("Disconnected from server")
+	multiplayer.multiplayer_peer = null
+	players.clear()
+	disconnected_from_server.emit()
+
+##############################################################################
+# PLAYER MANAGEMENT
+##############################################################################
+
+func _register_player(id: int):
+	"""Register a new player"""
+	var player_info = {
+		"id": id,
+		"name": "Player " + str(id)
+	}
+
+	players[id] = player_info
+	player_connected.emit(id, player_info)
+
+	print("Registered player: ", player_info)
+
+func is_server() -> bool:
+	"""Check if this instance is the server"""
+	return multiplayer.is_server()
+
+func get_player_count() -> int:
+	"""Get number of connected players"""
+	return players.size()
+
+func get_my_id() -> int:
+	"""Get this peer's unique ID"""
+	return multiplayer.get_unique_id()
+
+##############################################################################
+# PLAYER SPAWNING
+##############################################################################
+
+# This will be set by the level when it loads
+var player_scene: PackedScene = null
+var spawn_container: Node = null
+
+func set_player_scene(scene: PackedScene):
+	"""Set the player scene to use for spawning"""
+	player_scene = scene
+
+func set_spawn_container(container: Node):
+	"""Set the node where players will be spawned as children"""
+	spawn_container = container
+
+func spawn_player(peer_id: int, spawn_position: Vector3 = Vector3.ZERO):
+	"""Spawn a player for the given peer ID"""
+	if not player_scene or not spawn_container:
+		push_error("Player scene or spawn container not set!")
+		return
+
+	var player = player_scene.instantiate()
+	player.name = str(peer_id)  # Name the player node with their peer ID
+	player.position = spawn_position
+
+	# Set network authority - each player controls their own character
+	player.set_multiplayer_authority(peer_id)
+
+	spawn_container.add_child(player)
+
+	print("Spawned player for peer ", peer_id, " at ", spawn_position)
+
+func despawn_player(peer_id: int):
+	"""Remove a player when they disconnect"""
+	if not spawn_container:
+		return
+
+	var player_node = spawn_container.get_node_or_null(str(peer_id))
+	if player_node:
+		player_node.queue_free()
+		print("Despawned player ", peer_id)

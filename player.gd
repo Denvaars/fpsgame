@@ -185,6 +185,15 @@ var weapon_table_open = false  # Track if weapon table menu is open
 var current_health = MAX_HEALTH
 var current_shield = MAX_SHIELD
 var time_since_damage = 0.0  # Time since last damage taken
+var is_dead = false  # Is player currently dead
+var respawn_timer = 0.0  # Time until respawn
+const RESPAWN_TIME = 5.0  # Seconds until respawn
+#endregion
+
+#region MULTIPLAYER VARIABLES
+var is_local_player = false  # Is this the player controlled by this client?
+var network_stance_height = NORMAL_HEIGHT  # Synced stance height for remote players
+var network_weapon_index = 0  # Synced weapon index for remote players
 #endregion
 
 ##############################################################################
@@ -192,7 +201,28 @@ var time_since_damage = 0.0  # Time since last damage taken
 ##############################################################################
 
 func _ready():
-	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+	print("=== PLAYER READY ===")
+	print("Player name: ", name)
+	print("Multiplayer authority: ", get_multiplayer_authority())
+	print("My ID: ", multiplayer.get_unique_id())
+
+	# Check if this player is controlled by this client
+	is_local_player = is_multiplayer_authority()
+
+	print("Is local player: ", is_local_player)
+
+	# Only capture mouse and show UI for local player
+	if is_local_player:
+		print("Setting up LOCAL player")
+		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+		# Hide own player mesh (first-person view)
+		$PlayerMesh.visible = false
+	else:
+		print("Setting up REMOTE player")
+		# Disable camera for remote players
+		camera.current = false
+		# Hide UI for remote players
+		$Camera3D/UI.visible = false
 
 	# Initialize weapon slots: [Primary 1, Primary 2, Secondary, Melee]
 	for i in range(4):
@@ -204,9 +234,13 @@ func _ready():
 	# Connect signals
 	_connect_signals()
 
-	# Show ability selection menu at start
-	ability_menu.visible = true
-	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	# Show ability selection menu at start (only in single player)
+	if not multiplayer.has_multiplayer_peer():
+		ability_menu.visible = true
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+	else:
+		ability_menu.visible = false
+
 	speed_boost_indicator.visible = false
 
 	# Initialize health UI
@@ -274,6 +308,10 @@ func _connect_signals():
 ##############################################################################
 
 func _input(event):
+	# Only process input for local player
+	if not is_local_player:
+		return
+
 	# Mouse look (only when not in inventory or weapon table menu)
 	if event is InputEventMouseMotion and not inventory_open and not weapon_table_open:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
@@ -286,6 +324,11 @@ func _input(event):
 			_close_weapon_table_menu()
 		else:
 			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+	# F5 to restart game (for testing)
+	if event is InputEventKey and event.pressed and event.keycode == KEY_F5:
+		print("Restarting game...")
+		get_tree().change_scene_to_file("res://network_menu.tscn")
 
 	# Weapon switching
 	if event.is_action_pressed("weapon_1"): switch_weapon(0)
@@ -312,6 +355,11 @@ func _input(event):
 ##############################################################################
 
 func _physics_process(delta):
+	# Handle death and respawn
+	if is_dead:
+		_handle_respawn_timer(delta)
+		return  # Skip all other processing when dead
+
 	# Update timers
 	_update_timers(delta)
 
@@ -731,9 +779,21 @@ func _update_stance(delta):
 	if abs(shape.height - PRONE_HEIGHT) < 0.3 or abs(target_height - PRONE_HEIGHT) < 0.1:
 		transition_speed = PRONE_TRANSITION_SPEED
 
-	# Smoothly transition
-	shape.height = lerp(shape.height, target_height, transition_speed * delta)
-	camera.position.y = lerp(camera.position.y, target_camera_y, transition_speed * delta)
+	# For local player: update collision and camera
+	if is_local_player:
+		# Smoothly transition collision shape
+		var old_height = shape.height
+		shape.height = lerp(shape.height, target_height, transition_speed * delta)
+		camera.position.y = lerp(camera.position.y, target_camera_y, transition_speed * delta)
+
+		# Tell other players about stance changes
+		if abs(old_height - shape.height) > 0.01:
+			_sync_stance.rpc(shape.height)
+	else:
+		# For remote players: update visual mesh only
+		var mesh = $PlayerMesh.mesh as CapsuleMesh
+		if mesh:
+			mesh.height = lerp(mesh.height, network_stance_height, transition_speed * delta)
 
 func _check_ceiling() -> bool:
 	"""Check if there's a ceiling above preventing standing up"""
@@ -966,6 +1026,10 @@ func switch_weapon(weapon_index: int):
 	# Show new weapon
 	current_weapon_index = weapon_index
 	weapons[current_weapon_index].visible = true
+
+	# Tell other players about weapon switch (only for local player)
+	if is_local_player:
+		_sync_weapon_switch.rpc(weapon_index)
 
 func drop_current_weapon():
 	"""Drop currently equipped weapon into the world"""
@@ -1305,4 +1369,136 @@ func _style_health_bars():
 func _on_player_death():
 	"""Handle player death"""
 	print("Player died!")
-	# TODO: Implement respawn system or game over screen
+	is_dead = true
+	respawn_timer = RESPAWN_TIME
+
+	# Hide player mesh and disable collision
+	$PlayerMesh.visible = false
+	collision_shape.disabled = true
+
+	# Hide all weapons
+	for weapon in weapons:
+		if weapon != null:
+			weapon.visible = false
+
+	# Tell other players we died
+	if is_local_player:
+		_sync_death.rpc()
+
+func _handle_respawn_timer(delta):
+	"""Handle respawn countdown and trigger respawn"""
+	if not is_local_player:
+		return  # Only local player handles their own respawn timer
+
+	respawn_timer -= delta
+	if respawn_timer <= 0.0:
+		_respawn()
+
+func _respawn():
+	"""Respawn the player at a spawn point"""
+	# Reset health and shield
+	current_health = MAX_HEALTH
+	current_shield = MAX_SHIELD
+	is_dead = false
+	respawn_timer = 0.0
+
+	# Re-enable collision and show mesh
+	collision_shape.disabled = false
+	if not is_local_player:
+		$PlayerMesh.visible = true
+
+	# Show current weapon
+	if weapons[current_weapon_index] != null:
+		weapons[current_weapon_index].visible = true
+
+	# Get spawn points from the level
+	var spawn_points = get_tree().get_nodes_in_group("spawn_points")
+	if spawn_points.size() > 0:
+		var spawn_point = spawn_points[randi() % spawn_points.size()]
+		global_position = spawn_point.global_position
+	else:
+		# Fallback if no spawn points found
+		global_position = Vector3(0, 2, 0)
+
+	# Reset velocity
+	velocity = Vector3.ZERO
+
+	# Update health UI
+	_update_health_ui()
+
+	# Tell other players we respawned
+	if is_local_player:
+		_sync_respawn.rpc(global_position)
+
+##############################################################################
+# MULTIPLAYER SYNCHRONIZATION
+##############################################################################
+
+@rpc("any_peer", "call_local", "unreliable")
+func _sync_stance(height: float):
+	"""Receive stance height from other players"""
+	network_stance_height = height
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_weapon_switch(weapon_index: int):
+	"""Receive weapon switch from other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	# Validate slot
+	if weapon_index < 0 or weapon_index >= weapons.size():
+		return
+
+	# Check if weapon exists in slot
+	if weapons[weapon_index] == null:
+		return
+
+	# Hide current weapon
+	if network_weapon_index >= 0 and network_weapon_index < weapons.size():
+		if weapons[network_weapon_index] != null:
+			weapons[network_weapon_index].visible = false
+
+	# Show new weapon
+	network_weapon_index = weapon_index
+	weapons[network_weapon_index].visible = true
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_death():
+	"""Receive death notification from other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	is_dead = true
+	$PlayerMesh.visible = false
+	collision_shape.disabled = true
+
+	# Hide all weapons
+	for weapon in weapons:
+		if weapon != null:
+			weapon.visible = false
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_respawn(spawn_position: Vector3):
+	"""Receive respawn notification from other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	is_dead = false
+	global_position = spawn_position
+	collision_shape.disabled = false
+	$PlayerMesh.visible = true
+
+	# Show current weapon
+	if weapons[network_weapon_index] != null:
+		weapons[network_weapon_index].visible = true
+
+@rpc("any_peer", "call_local", "reliable")
+func receive_damage(damage: float):
+	"""Receive damage from another player via RPC"""
+	# Only apply damage on the local player (the victim)
+	if is_local_player:
+		take_damage(damage)
+		print("Received ", damage, " damage from another player")

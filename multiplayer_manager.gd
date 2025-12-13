@@ -73,8 +73,24 @@ func create_server(port: int = DEFAULT_PORT):
 	print("✓ Local IP: ", local_ip)
 	print("  → Players on same WiFi use: ", local_ip)
 
+	# Print all available IPs for debugging
+	print("\n=== ALL NETWORK ADDRESSES ===")
+	var all_ips = IP.get_local_addresses()
+	for ip in all_ips:
+		print("  - ", ip)
+	print("=============================\n")
+
 	# Setup UPnP for port forwarding
 	_setup_upnp(port)
+
+	# Print firewall reminder
+	print("\n=== IMPORTANT: FIREWALL CHECK ===")
+	print("If players can't connect, check Windows Firewall:")
+	print("1. Open Windows Security")
+	print("2. Go to Firewall & network protection")
+	print("3. Click 'Allow an app through firewall'")
+	print("4. Make sure this game is allowed on Private networks")
+	print("=================================\n")
 
 	server_started.emit()
 
@@ -85,13 +101,22 @@ func create_server(port: int = DEFAULT_PORT):
 
 func join_server(address: String, port: int = DEFAULT_PORT):
 	"""Join a server as client"""
-	print("Attempting to connect to ", address, ":", port)
+	print("\n=== JOINING SERVER ===")
+	print("Target address: ", address)
+	print("Target port: ", port)
+	print("======================\n")
 
 	var peer = ENetMultiplayerPeer.new()
 	var error = peer.create_client(address, port)
 
 	if error != OK:
 		var error_msg = "Failed to connect to " + address + ":" + str(port) + ". Error code: " + str(error)
+		if error == ERR_CANT_CREATE:
+			error_msg += "\n  Possible causes:"
+			error_msg += "\n  - Host is not running a server"
+			error_msg += "\n  - Wrong IP address"
+			error_msg += "\n  - Firewall blocking connection"
+			error_msg += "\n  - Host and client not on same network (if using local IP)"
 		push_error(error_msg)
 		print(error_msg)
 		connection_failed.emit()
@@ -111,6 +136,7 @@ func join_server(address: String, port: int = DEFAULT_PORT):
 	multiplayer.server_disconnected.connect(_on_server_disconnected)
 
 	print("✓ Connection initiated to ", address, ":", port)
+	print("Waiting for server response...")
 	return true
 
 func disconnect_from_network():
@@ -149,14 +175,20 @@ func _upnp_setup(port: int):
 
 	print("UPnP discovered gateway: ", upnp.get_gateway())
 
-	# Try to add port mapping
-	var map_result = upnp.add_port_mapping(port, port, "FPS Game", "UDP")
+	# Try to add port mapping for both UDP and TCP
+	var udp_result = upnp.add_port_mapping(port, port, "FPS Game", "UDP")
+	var tcp_result = upnp.add_port_mapping(port, port, "FPS Game", "TCP")
 
-	if map_result != UPNP.UPNP_RESULT_SUCCESS:
-		print("UPnP port mapping failed (code: ", map_result, ")")
+	if udp_result != UPNP.UPNP_RESULT_SUCCESS and tcp_result != UPNP.UPNP_RESULT_SUCCESS:
+		print("UPnP port mapping failed (UDP: ", udp_result, ", TCP: ", tcp_result, ")")
 		print("You may need to manually forward port ", port)
 		call_deferred("_upnp_setup_complete", false, port)
 		return
+
+	if udp_result == UPNP.UPNP_RESULT_SUCCESS:
+		print("✓ UDP port ", port, " mapped successfully")
+	if tcp_result == UPNP.UPNP_RESULT_SUCCESS:
+		print("✓ TCP port ", port, " mapped successfully")
 
 	# Get external IP
 	public_ip = upnp.query_external_address()
@@ -176,11 +208,15 @@ func _upnp_setup_complete(success: bool, port: int):
 
 	if not success:
 		print("\n=== MANUAL PORT FORWARDING REQUIRED ===")
+		print("For INTERNET play (not same WiFi):")
 		print("1. Open your router's admin page (usually 192.168.1.1 or 192.168.0.1)")
 		print("2. Find 'Port Forwarding' or 'Virtual Server' settings")
 		print("3. Forward UDP port ", port, " to this computer")
 		print("4. Share your public IP with players")
 		print("   (Find it at: https://whatismyipaddress.com/)")
+		print("\n=== FIREWALL WARNING ===")
+		print("Make sure Windows Firewall allows this game!")
+		print("Check: Windows Security → Firewall → Allow an app")
 		print("=====================================\n")
 
 func _cleanup_upnp():

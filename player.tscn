@@ -97,7 +97,7 @@ text = "None - No tactical ability"
 
 [node name="SpeedBoostButton" type="Button" parent="Camera3D/UI/AbilityMenu/VBoxContainer"]
 layout_mode = 2
-text = "Speed Boost - 30% faster for 5s (10s cooldown)"
+text = "Stim - 35% faster + heal for 3s (0.1s activation)"
 
 [node name="HealthBar" type="ProgressBar" parent="Camera3D/UI"]
 anchors_preset = 7

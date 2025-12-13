@@ -84,9 +84,21 @@ const DOUBLE_JUMP_HEIGHT = 7.5  # Higher than normal jump (6.0)
 const DOUBLE_JUMP_REDIRECT_STRENGTH = 6.0  # Horizontal velocity boost
 
 # Tactical abilities (activated with Q key)
-const SPEED_BOOST_MULTIPLIER = 1.3  # 30% speed increase
-const SPEED_BOOST_DURATION = 5.0
-const SPEED_BOOST_COOLDOWN = 10.0
+# Stim - Fast heal and speed
+const STIM_ACTIVATION_TIME = 0.1  # Time to activate stim
+const STIM_DURATION = 3.0  # How long stim lasts
+const STIM_SPEED_MULTIPLIER = 1.35  # 35% speed increase
+const STIM_SLIDE_FRICTION_MULTIPLIER = 0.5  # Half friction = longer slides
+const STIM_HEAL_RATE = 20.0  # Health healed per second while stimmed
+const STIM_COOLDOWN = 10.0  # Cooldown after use
+
+# Phase - Invulnerability and speed (Wraith-style)
+const PHASE_ACTIVATION_TIME = 1.0  # Time to activate phase
+const PHASE_DURATION = 4.0  # How long phase lasts
+const PHASE_DEACTIVATION_TIME = 0.5  # Time to exit phase (vulnerable but can't shoot)
+const PHASE_SPEED_MULTIPLIER = 1.1  # 10% speed increase
+const PHASE_COOLDOWN = 15.0  # Cooldown after use
+const PHASE_TRANSPARENCY = 0.3  # How transparent (0.0 = invisible, 1.0 = opaque)
 #endregion
 
 #region HEALTH CONSTANTS
@@ -94,6 +106,7 @@ const MAX_HEALTH = 100.0
 const MAX_SHIELD = 100.0
 const SHIELD_REGEN_DELAY = 3.0  # Time after taking damage before shield starts regenerating
 const SHIELD_REGEN_RATE = 20.0  # Shield points per second
+const DEATH_HEIGHT = -50.0  # Y position below which player dies
 #endregion
 
 #region ENUMS
@@ -110,7 +123,7 @@ enum MovementState {
 
 # Selected abilities
 enum Ability { NONE, DOUBLE_JUMP, DASH }
-enum TacticalAbility { NONE, SPEED_BOOST }
+enum TacticalAbility { NONE, STIM, PHASE }
 #endregion
 
 #region NODE REFERENCES
@@ -124,7 +137,7 @@ enum TacticalAbility { NONE, SPEED_BOOST }
 @onready var ability_menu = $Camera3D/UI/AbilityMenu
 @onready var ability_cooldown_label = $Camera3D/UI/WeaponHUD/AbilityCooldown
 @onready var tactical_cooldown_label = $Camera3D/UI/WeaponHUD/TacticalCooldown
-@onready var speed_boost_indicator = $Camera3D/UI/SpeedBoostIndicator
+@onready var stim_indicator = $Camera3D/UI/SpeedBoostIndicator  # Renamed from SpeedBoostIndicator
 @onready var crosshair = $Camera3D/UI/Crosshair
 @onready var crosshair_center = $Camera3D/UI/Crosshair/Center
 @onready var crosshair_top = $Camera3D/UI/Crosshair/Top
@@ -166,14 +179,26 @@ var movement_ability_selected = false
 var tactical_ability_selected = false
 var abilities_selected = false
 
-# Tactical ability state
-var speed_boost_active = false
-var speed_boost_timer = 0.0
-var speed_boost_cooldown = 0.0
+# Stim ability state
+var stim_activating = false  # Is stim being activated?
+var stim_activation_timer = 0.0  # Countdown for activation
+var stim_active = false  # Is stim currently active?
+var stim_timer = 0.0  # How long stim has been active
+var stim_cooldown = 0.0  # Cooldown timer
+var stim_healing = true  # Is stim currently healing? (stops if damaged)
+
+# Phase ability state
+var phase_activating = false  # Is phase being activated?
+var phase_activation_timer = 0.0  # Countdown for activation
+var phase_active = false  # Is phase currently active?
+var phase_timer = 0.0  # How long phase has been active
+var phase_deactivating = false  # Is phase being deactivated?
+var phase_deactivation_timer = 0.0  # Countdown for deactivation
+var phase_cooldown = 0.0  # Cooldown timer
 #endregion
 
 #region WEAPON SYSTEM VARIABLES
-var weapons = []  # Array of 4 weapon slots
+var weapons = []  # Array of 3 weapon slots: [Primary, Secondary, Sidearm]
 var current_weapon_index = 0
 var nearby_weapons = []
 var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
@@ -224,8 +249,8 @@ func _ready():
 		# Hide UI for remote players
 		$Camera3D/UI.visible = false
 
-	# Initialize weapon slots: [Primary 1, Primary 2, Secondary, Melee]
-	for i in range(4):
+	# Initialize weapon slots: [Primary, Secondary, Sidearm]
+	for i in range(3):
 		weapons.append(null)
 
 	# Populate weapons from scene children
@@ -234,14 +259,14 @@ func _ready():
 	# Connect signals
 	_connect_signals()
 
-	# Show ability selection menu at start (only in single player)
-	if not multiplayer.has_multiplayer_peer():
-		ability_menu.visible = true
-		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
-	else:
-		ability_menu.visible = false
+	# Load abilities from loadout (only for local player)
+	if is_local_player:
+		_load_abilities_from_loadout()
 
-	speed_boost_indicator.visible = false
+	# Hide ability selection menu (now using loadout system)
+	ability_menu.visible = false
+
+	stim_indicator.visible = false
 
 	# Initialize health UI
 	_update_health_ui()
@@ -251,14 +276,102 @@ func _ready():
 	switch_weapon(0)
 
 func _initialize_weapons():
-	"""Scan camera children for weapon nodes and assign to slots"""
+	"""Initialize weapons based on loadout"""
+	# Only local player should initialize weapons from loadout
+	if not is_local_player:
+		# Remote players just scan existing weapons
+		_scan_existing_weapons()
+		return
+
+	# Get loadout from LoadoutManager
+	var loadout = LoadoutManager.get_loadout()
+
+	# Create weapons for each slot based on loadout
+	for slot in range(1, 4):
+		var weapon_name = loadout.weapons.get("slot_%d" % slot, "Pistol")
+		_create_weapon_for_slot(slot - 1, weapon_name)
+
+func _scan_existing_weapons():
+	"""Scan camera children for weapon nodes (for remote players)"""
 	var weapon_nodes = camera.get_children()
 	for weapon in weapon_nodes:
 		match weapon.name:
-			"AR15":     weapons[0] = weapon  # AR-15 in slot 0
-			"Shotgun":  weapons[1] = weapon  # Shotgun in slot 1
-			"Pistol":   weapons[2] = weapon  # Pistol in slot 2
-			"Knife":    weapons[3] = weapon  # Knife in slot 3
+			"AR15":     weapons[0] = weapon
+			"Shotgun":  weapons[1] = weapon
+			"Pistol":   weapons[2] = weapon
+			"AK47":     weapons[0] = weapon
+			"M4A1":     weapons[0] = weapon
+			"SCAR":     weapons[0] = weapon
+			"G36":      weapons[0] = weapon
+			"SMG":      weapons[1] = weapon
+			"Sniper":   weapons[2] = weapon
+
+func _create_weapon_for_slot(slot: int, weapon_name: String):
+	"""Create a weapon instance for a specific slot"""
+	var weapon_scene_path = _get_weapon_scene_path(weapon_name)
+
+	if weapon_scene_path.is_empty():
+		print("Warning: No scene found for weapon: ", weapon_name)
+		return
+
+	# Check if weapon already exists in camera
+	var existing_weapon = camera.get_node_or_null(weapon_name.replace(" ", "").replace("-", ""))
+
+	if existing_weapon:
+		weapons[slot] = existing_weapon
+		existing_weapon.visible = false
+	else:
+		# Load weapon scene
+		var weapon_scene = load(weapon_scene_path)
+		if weapon_scene:
+			var weapon_instance = weapon_scene.instantiate()
+			camera.add_child(weapon_instance)
+			weapons[slot] = weapon_instance
+			weapon_instance.visible = false
+
+func _get_weapon_scene_path(weapon_name: String) -> String:
+	"""Get the scene file path for a weapon"""
+	match weapon_name:
+		"AR-15": return "res://ar15.tscn"
+		"AK-47": return "res://ak47.tscn"
+		"M4A1": return "res://m4a1.tscn"
+		"FN SCAR": return "res://scar.tscn"
+		"G36": return "res://g36.tscn"
+		"Shotgun": return "res://shotgun.tscn"
+		"SMG": return "res://smg.tscn"
+		"Sniper Rifle": return "res://sniper.tscn"
+		"Pistol": return "res://pistol.tscn"
+		"Knife": return "res://knife.tscn"
+		_: return ""
+
+func _load_abilities_from_loadout():
+	"""Load and apply abilities from LoadoutManager"""
+	var loadout = LoadoutManager.get_loadout()
+
+	# Load movement ability
+	var movement_ability = loadout.get("movement_ability", "None")
+	match movement_ability:
+		"Double Jump":
+			selected_ability = Ability.DOUBLE_JUMP
+		"Dash":
+			selected_ability = Ability.DASH
+		_:
+			selected_ability = Ability.NONE
+
+	# Load tactical ability
+	var tactical_ability = loadout.get("tactical_ability", "None")
+	match tactical_ability:
+		"Stim", "Speed Boost":  # Handle both old and new names
+			selected_tactical = TacticalAbility.STIM
+		"Phase":
+			selected_tactical = TacticalAbility.PHASE
+		_:
+			selected_tactical = TacticalAbility.NONE
+
+	# Mark abilities as selected (no menu needed)
+	movement_ability_selected = true
+	tactical_ability_selected = true
+	abilities_selected = true
 
 func _connect_signals():
 	"""Connect all UI and area signals"""
@@ -278,7 +391,7 @@ func _connect_signals():
 
 	# Tactical ability buttons
 	ability_menu.get_node("VBoxContainer/TacticalNoneButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.NONE))
-	ability_menu.get_node("VBoxContainer/SpeedBoostButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.SPEED_BOOST))
+	ability_menu.get_node("VBoxContainer/SpeedBoostButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.STIM))
 
 	# Weapon table menu buttons - organized by tabs
 	# Assault Rifles tab
@@ -334,7 +447,6 @@ func _input(event):
 	if event.is_action_pressed("weapon_1"): switch_weapon(0)
 	elif event.is_action_pressed("weapon_2"): switch_weapon(1)
 	elif event.is_action_pressed("weapon_3"): switch_weapon(2)
-	elif event.is_action_pressed("weapon_4"): switch_weapon(3)
 
 	# Weapon management
 	if event.is_action_pressed("drop_weapon"): drop_current_weapon()
@@ -344,7 +456,8 @@ func _input(event):
 	if event.is_action_pressed("toggle_inventory"): toggle_inventory()
 
 	# Tactical ability
-	if event.is_action_pressed("tactical_ability"): use_tactical_ability()
+	if event.is_action_pressed("tactical_ability"):
+		use_tactical_ability()
 
 	# Debug: Test damage system (K key)
 	if event is InputEventKey and event.pressed and event.keycode == KEY_K:
@@ -354,7 +467,17 @@ func _input(event):
 # PHYSICS & MOVEMENT STATE MACHINE
 ##############################################################################
 
+func _process(delta):
+	"""Handle visual updates for remote players"""
+	if not is_local_player:
+		# Update remote player visual stance
+		_update_remote_player_visuals(delta)
+
 func _physics_process(delta):
+	# Only process physics for local player - remote players are synced via MultiplayerSynchronizer
+	if not is_local_player:
+		return
+
 	# Handle death and respawn
 	if is_dead:
 		_handle_respawn_timer(delta)
@@ -389,6 +512,11 @@ func _physics_process(delta):
 
 	# Update HUD
 	_update_hud(delta)
+
+	# Check if player fell off the map
+	if global_position.y < DEATH_HEIGHT:
+		if not is_dead:
+			_on_player_death()
 
 func _update_timers(delta):
 	"""Update all time-based counters"""
@@ -697,9 +825,9 @@ func _process_movement(delta):
 			var slide_dir = slide_vel.normalized()
 			var friction = SLIDE_FRICTION
 
-			# Reduce friction during speed boost
-			if speed_boost_active:
-				friction /= 2.0
+			# Reduce friction during stim (longer slides)
+			if stim_active:
+				friction *= STIM_SLIDE_FRICTION_MULTIPLIER
 
 			var new_speed = max(0, slide_speed - friction * delta)
 			velocity.x = slide_dir.x * new_speed
@@ -711,9 +839,13 @@ func _process_movement(delta):
 	# Determine target speed based on state
 	var current_speed = _get_movement_speed()
 
-	# Apply speed boost multiplier
-	if speed_boost_active:
-		current_speed *= SPEED_BOOST_MULTIPLIER
+	# Apply stim speed multiplier
+	if stim_active:
+		current_speed *= STIM_SPEED_MULTIPLIER
+
+	# Apply phase speed multiplier
+	if phase_active:
+		current_speed *= PHASE_SPEED_MULTIPLIER
 
 	# Air control (reduced acceleration/deceleration in air)
 	var accel = ACCELERATION if is_on_floor() else ACCELERATION * AIR_CONTROL
@@ -806,6 +938,16 @@ func _check_ceiling() -> bool:
 	var result = space_state.intersect_ray(query)
 	return result.size() > 0
 
+func _update_remote_player_visuals(delta):
+	"""Update visual representation of remote players"""
+	# Update stance height for remote player mesh
+	var mesh = $PlayerMesh.mesh as CapsuleMesh
+	if mesh:
+		var transition_speed = CROUCH_TRANSITION_SPEED
+		if abs(mesh.height - PRONE_HEIGHT) < 0.3 or abs(network_stance_height - PRONE_HEIGHT) < 0.1:
+			transition_speed = PRONE_TRANSITION_SPEED
+		mesh.height = lerp(mesh.height, network_stance_height, transition_speed * delta)
+
 ##############################################################################
 # ABILITY SYSTEM
 ##############################################################################
@@ -816,27 +958,96 @@ func _update_ability_cooldowns(delta):
 	if dash_cooldown_timer > 0.0:
 		dash_cooldown_timer = max(0.0, dash_cooldown_timer - delta)
 
-	# Speed boost cooldown
-	if speed_boost_cooldown > 0.0:
-		speed_boost_cooldown = max(0.0, speed_boost_cooldown - delta)
+	# Stim cooldown
+	if stim_cooldown > 0.0:
+		stim_cooldown = max(0.0, stim_cooldown - delta)
 
-	# Speed boost duration
-	if speed_boost_active:
-		speed_boost_timer = max(0.0, speed_boost_timer - delta)
-		if speed_boost_timer == 0.0:
-			speed_boost_active = false
+	# Stim activation (countdown before activating)
+	if stim_activating:
+		stim_activation_timer -= delta
+		if stim_activation_timer <= 0.0:
+			# Activation complete - activate stim
+			stim_activating = false
+			stim_active = true
+			stim_timer = STIM_DURATION
+			stim_healing = true
 
-	# Update speed boost indicator
-	speed_boost_indicator.visible = speed_boost_active
+	# Stim duration and effects
+	if stim_active:
+		stim_timer = max(0.0, stim_timer - delta)
+
+		# Heal health if not interrupted by damage
+		if stim_healing and current_health < MAX_HEALTH:
+			heal(STIM_HEAL_RATE * delta)
+
+		# Check if stim expired
+		if stim_timer == 0.0:
+			stim_active = false
+			stim_healing = false
+			stim_cooldown = STIM_COOLDOWN
+
+	# Update stim indicator
+	stim_indicator.visible = stim_active or stim_activating
+
+	# Phase cooldown
+	if phase_cooldown > 0.0:
+		phase_cooldown = max(0.0, phase_cooldown - delta)
+
+	# Phase activation (countdown before activating)
+	if phase_activating:
+		phase_activation_timer -= delta
+		if phase_activation_timer <= 0.0:
+			# Activation complete - activate phase
+			phase_activating = false
+			phase_active = true
+			phase_timer = PHASE_DURATION
+			_set_phase_visual(true)
+			# Sync to other players
+			_sync_phase_active.rpc(true)
+
+	# Phase duration
+	if phase_active:
+		phase_timer = max(0.0, phase_timer - delta)
+
+		# Check if phase expired - enter deactivation
+		if phase_timer == 0.0:
+			phase_active = false
+			phase_deactivating = true
+			phase_deactivation_timer = PHASE_DEACTIVATION_TIME
+			_set_phase_visual(false)  # Become visible
+			# Sync to other players
+			_sync_phase_deactivate.rpc()
+
+	# Phase deactivation (vulnerable but can't shoot)
+	if phase_deactivating:
+		phase_deactivation_timer = max(0.0, phase_deactivation_timer - delta)
+
+		# Check if deactivation complete
+		if phase_deactivation_timer == 0.0:
+			phase_deactivating = false
+			phase_cooldown = PHASE_COOLDOWN
+			# Sync to other players
+			_sync_phase_end.rpc()
 
 func use_tactical_ability():
 	"""Activate the selected tactical ability (Q key)"""
-	if selected_tactical == TacticalAbility.SPEED_BOOST:
-		# Check cooldown and not already active
-		if speed_boost_cooldown <= 0.0 and not speed_boost_active:
-			speed_boost_active = true
-			speed_boost_timer = SPEED_BOOST_DURATION
-			speed_boost_cooldown = SPEED_BOOST_COOLDOWN
+	if selected_tactical == TacticalAbility.STIM:
+		# Check cooldown and not already activating/active
+		if stim_cooldown <= 0.0 and not stim_activating and not stim_active:
+			# Start activation sequence
+			stim_activating = true
+			stim_activation_timer = STIM_ACTIVATION_TIME
+			# Sync to other players
+			_sync_stim_start.rpc()
+
+	elif selected_tactical == TacticalAbility.PHASE:
+		# Check cooldown and not already activating/active
+		if phase_cooldown <= 0.0 and not phase_activating and not phase_active:
+			# Start activation sequence
+			phase_activating = true
+			phase_activation_timer = PHASE_ACTIVATION_TIME
+			# Sync to other players
+			_sync_phase_start.rpc()
 
 func _on_ability_selected(ability: Ability):
 	"""Called when player selects a movement ability from the menu"""
@@ -859,6 +1070,31 @@ func _check_abilities_complete():
 			abilities_selected = true
 			ability_menu.visible = false
 			Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func _set_phase_visual(enabled: bool):
+	"""Set visual transparency for phase ability"""
+	# Set transparency for remote players (mesh)
+	var mesh_instance = $PlayerMesh
+	if mesh_instance:
+		var material = mesh_instance.get_active_material(0)
+		if not material:
+			# Create a new material if one doesn't exist
+			material = StandardMaterial3D.new()
+			mesh_instance.set_surface_override_material(0, material)
+
+		if enabled:
+			material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			material.albedo_color.a = PHASE_TRANSPARENCY
+		else:
+			material.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			material.albedo_color.a = 1.0
+
+func can_use_weapons() -> bool:
+	"""Check if player can currently use weapons"""
+	# Can't shoot while phasing (activating, active, or deactivating)
+	if phase_activating or phase_active or phase_deactivating:
+		return false
+	return true
 
 ##############################################################################
 # HUD & UI
@@ -888,11 +1124,26 @@ func _update_ability_hud():
 
 	# Tactical ability HUD
 	if tactical_cooldown_label:
-		if selected_tactical == TacticalAbility.SPEED_BOOST:
-			if speed_boost_cooldown > 0.0:
-				tactical_cooldown_label.text = "Speed Boost: %.1fs" % speed_boost_cooldown
+		if selected_tactical == TacticalAbility.STIM:
+			if stim_activating:
+				tactical_cooldown_label.text = "Stim: Activating..."
+			elif stim_active:
+				tactical_cooldown_label.text = "Stim: Active (%.1fs)" % stim_timer
+			elif stim_cooldown > 0.0:
+				tactical_cooldown_label.text = "Stim: %.1fs" % stim_cooldown
 			else:
-				tactical_cooldown_label.text = "Speed Boost: Ready"
+				tactical_cooldown_label.text = "Stim: Ready"
+		elif selected_tactical == TacticalAbility.PHASE:
+			if phase_activating:
+				tactical_cooldown_label.text = "Phase: Activating... (%.1fs)" % phase_activation_timer
+			elif phase_active:
+				tactical_cooldown_label.text = "Phase: Active (%.1fs)" % phase_timer
+			elif phase_deactivating:
+				tactical_cooldown_label.text = "Phase: Deactivating... (%.1fs)" % phase_deactivation_timer
+			elif phase_cooldown > 0.0:
+				tactical_cooldown_label.text = "Phase: %.1fs" % phase_cooldown
+			else:
+				tactical_cooldown_label.text = "Phase: Ready"
 		else:
 			tactical_cooldown_label.text = ""
 
@@ -985,14 +1236,6 @@ func _update_inventory_ui():
 	var secondary_label = inventory_panel.get_node("VBoxContainer/Secondary/WeaponName")
 	_update_weapon_slot_ui(secondary_label, 2)
 
-	# Update Melee slot (no ammo display)
-	var melee_label = inventory_panel.get_node("VBoxContainer/Melee/WeaponName")
-	if weapons[3] != null:
-		var weapon_name = weapons[3].get("WEAPON_NAME") if weapons[3].get("WEAPON_NAME") != null else "Unknown"
-		melee_label.text = weapon_name
-	else:
-		melee_label.text = "Empty"
-
 func _update_weapon_slot_ui(label: Label, slot: int):
 	"""Helper to update a weapon slot UI label"""
 	if weapons[slot] != null:
@@ -1033,10 +1276,6 @@ func switch_weapon(weapon_index: int):
 
 func drop_current_weapon():
 	"""Drop currently equipped weapon into the world"""
-	# Can't drop knife (melee)
-	if current_weapon_index == 3:
-		return
-
 	# Can't drop if no weapon equipped
 	if weapons[current_weapon_index] == null:
 		return
@@ -1167,8 +1406,6 @@ func _get_slot_for_weapon_type(weapon_type: String) -> int:
 		return 0 if weapons[0] == null else 1
 	elif weapon_type == "pistol":
 		return 2
-	elif weapon_type == "knife":
-		return 3
 	return 0
 
 func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
@@ -1220,7 +1457,7 @@ func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
 
 func _find_next_available_weapon():
 	"""Find and switch to next available weapon after dropping current"""
-	for i in range(4):
+	for i in range(3):
 		if weapons[i] != null:
 			switch_weapon(i)
 			return
@@ -1316,8 +1553,32 @@ func take_damage(amount: float):
 	if amount <= 0:
 		return
 
+	# Immune to damage while phasing (but NOT during deactivation)
+	if phase_active:
+		return
+
 	# Reset damage timer for shield regeneration
 	time_since_damage = 0.0
+
+	# Interrupt stim healing (but keep other stim effects)
+	if stim_active:
+		stim_healing = false
+
+	# Cancel stim activation if damaged during activation
+	if stim_activating:
+		stim_activating = false
+		stim_activation_timer = 0.0
+		# Sync cancellation to other players
+		if is_local_player:
+			_sync_stim_cancel.rpc()
+
+	# Cancel phase activation if damaged during activation
+	if phase_activating:
+		phase_activating = false
+		phase_activation_timer = 0.0
+		# Sync cancellation to other players
+		if is_local_player:
+			_sync_phase_cancel.rpc()
 
 	# Apply damage to shield first
 	if current_shield > 0:
@@ -1502,3 +1763,79 @@ func receive_damage(damage: float):
 	if is_local_player:
 		take_damage(damage)
 		print("Received ", damage, " damage from another player")
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_stim_start():
+	"""Sync stim activation to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	stim_activating = true
+	stim_activation_timer = STIM_ACTIVATION_TIME
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_stim_cancel():
+	"""Sync stim cancellation to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	stim_activating = false
+	stim_activation_timer = 0.0
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_phase_start():
+	"""Sync phase activation to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	phase_activating = true
+	phase_activation_timer = PHASE_ACTIVATION_TIME
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_phase_cancel():
+	"""Sync phase cancellation to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	phase_activating = false
+	phase_activation_timer = 0.0
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_phase_active(active: bool):
+	"""Sync phase active state to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	if active:
+		phase_active = true
+		phase_timer = PHASE_DURATION
+		_set_phase_visual(true)
+	else:
+		phase_active = false
+		_set_phase_visual(false)
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_phase_deactivate():
+	"""Sync phase deactivation to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	phase_active = false
+	phase_deactivating = true
+	phase_deactivation_timer = PHASE_DEACTIVATION_TIME
+	_set_phase_visual(false)
+
+@rpc("any_peer", "call_local", "reliable")
+func _sync_phase_end():
+	"""Sync phase end to other players"""
+	# Only update for remote players
+	if is_local_player:
+		return
+
+	phase_deactivating = false

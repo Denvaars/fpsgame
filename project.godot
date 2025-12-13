@@ -18,6 +18,7 @@ config/icon="res://icon.svg"
 [autoload]
 
 MultiplayerManager="*res://multiplayer_manager.gd"
+LoadoutManager="*res://loadout_manager.gd"
 
 [input]
 

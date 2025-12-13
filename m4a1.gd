@@ -243,6 +243,11 @@ func _handle_shooting():
 			(player_node.get("is_tactical_sprinting") and player_node.is_tactical_sprinting)
 		)
 
+	# Can't shoot if player's tactical ability prevents it (e.g., Phase)
+	var can_use_weapons = true
+	if player_node and player_node.has_method("can_use_weapons"):
+		can_use_weapons = player_node.can_use_weapons()
+
 	# Check if we should shoot based on fire mode
 	var shoot_input = false
 	if FIRE_MODE == "SEMI_AUTO":
@@ -254,7 +259,8 @@ func _handle_shooting():
 		shoot_input and
 		can_shoot and
 		not is_reloading and
-		not is_player_sprinting
+		not is_player_sprinting and
+		can_use_weapons
 	)
 
 	if wants_to_shoot:

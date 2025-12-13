@@ -83,12 +83,17 @@ func _get_spawn_position(peer_id: int) -> Vector3:
 	var spawn_children = spawn_points.get_children()
 
 	if spawn_children.size() == 0:
-		# Default spawn if no spawn points
-		return Vector3(0, 2, 0)
+		# Default spawn with random offset to avoid overlaps
+		var random_offset = Vector3(randf_range(-2, 2), 0, randf_range(-2, 2))
+		return Vector3(0, 2, 0) + random_offset
 
 	# Use peer_id to distribute players across spawn points
 	var spawn_index = (peer_id - 1) % spawn_children.size()
-	return spawn_children[spawn_index].global_position
+	var base_position = spawn_children[spawn_index].global_position
+
+	# Add small random offset to prevent exact overlaps when multiple players use same spawn point
+	var random_offset = Vector3(randf_range(-1, 1), 0, randf_range(-1, 1))
+	return base_position + random_offset
 
 @rpc("authority", "call_local", "reliable")
 func _spawn_player_for_all(peer_id: int):

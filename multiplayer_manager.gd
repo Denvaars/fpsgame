@@ -15,6 +15,11 @@ var spawn_points = []
 # Track connected players
 var players = {}  # Dictionary of peer_id -> player_info
 
+# UPnP for automatic port forwarding
+var upnp: UPNP = null
+var upnp_thread: Thread = null
+var public_ip: String = ""
+
 # Signals for network events
 signal player_connected(peer_id, player_info)
 signal player_disconnected(peer_id)
@@ -23,6 +28,7 @@ signal server_stopped
 signal connected_to_server
 signal connection_failed
 signal disconnected_from_server
+signal upnp_completed(success: bool)
 
 ##############################################################################
 # NETWORK SETUP
@@ -60,6 +66,10 @@ func create_server(port: int = DEFAULT_PORT):
 
 	print("✓ Server successfully started on port ", port)
 	print("✓ Server ID: ", multiplayer.get_unique_id())
+
+	# Setup UPnP for port forwarding
+	_setup_upnp(port)
+
 	server_started.emit()
 
 	# Add host as player
@@ -105,6 +115,82 @@ func disconnect_from_network():
 		players.clear()
 		print("Disconnected from network")
 		disconnected_from_server.emit()
+
+	# Clean up UPnP
+	_cleanup_upnp()
+
+##############################################################################
+# UPNP PORT FORWARDING
+##############################################################################
+
+func _setup_upnp(port: int):
+	"""Setup UPnP port forwarding in background thread"""
+	print("Setting up UPnP for automatic port forwarding...")
+
+	upnp = UPNP.new()
+	upnp_thread = Thread.new()
+	upnp_thread.start(_upnp_setup.bind(port))
+
+func _upnp_setup(port: int):
+	"""Background thread function for UPnP discovery and port mapping"""
+	var discover_result = upnp.discover()
+
+	if discover_result != UPNP.UPNP_RESULT_SUCCESS:
+		print("UPnP discovery failed (code: ", discover_result, ")")
+		print("You may need to manually forward port ", port)
+		call_deferred("_upnp_setup_complete", false, port)
+		return
+
+	print("UPnP discovered gateway: ", upnp.get_gateway())
+
+	# Try to add port mapping
+	var map_result = upnp.add_port_mapping(port, port, "FPS Game", "UDP")
+
+	if map_result != UPNP.UPNP_RESULT_SUCCESS:
+		print("UPnP port mapping failed (code: ", map_result, ")")
+		print("You may need to manually forward port ", port)
+		call_deferred("_upnp_setup_complete", false, port)
+		return
+
+	# Get external IP
+	public_ip = upnp.query_external_address()
+	print("✓ UPnP port forwarding successful!")
+	print("✓ Public IP: ", public_ip)
+	print("✓ Port ", port, " is now accessible from the internet")
+	print("Share this IP with players: ", public_ip)
+
+	call_deferred("_upnp_setup_complete", true, port)
+
+func _upnp_setup_complete(success: bool, port: int):
+	"""Called when UPnP setup completes (on main thread)"""
+	if upnp_thread and upnp_thread.is_alive():
+		upnp_thread.wait_to_finish()
+
+	upnp_completed.emit(success)
+
+	if not success:
+		print("\n=== MANUAL PORT FORWARDING REQUIRED ===")
+		print("1. Open your router's admin page (usually 192.168.1.1 or 192.168.0.1)")
+		print("2. Find 'Port Forwarding' or 'Virtual Server' settings")
+		print("3. Forward UDP port ", port, " to this computer")
+		print("4. Share your public IP with players")
+		print("   (Find it at: https://whatismyipaddress.com/)")
+		print("=====================================\n")
+
+func _cleanup_upnp():
+	"""Remove UPnP port mapping when disconnecting"""
+	if upnp:
+		upnp.delete_port_mapping(DEFAULT_PORT)
+		print("UPnP port mapping removed")
+		upnp = null
+
+	if upnp_thread and upnp_thread.is_alive():
+		upnp_thread.wait_to_finish()
+		upnp_thread = null
+
+func get_public_ip() -> String:
+	"""Get the public IP address (only available after UPnP setup)"""
+	return public_ip
 
 ##############################################################################
 # NETWORK CALLBACKS

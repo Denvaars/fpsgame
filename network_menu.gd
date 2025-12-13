@@ -83,7 +83,8 @@ func _load_level():
 func _on_server_started():
 	"""Called when server successfully starts"""
 	var my_id = MultiplayerManager.get_my_id()
-	status_label.text = "Server started! (ID: " + str(my_id) + ") Setting up port forwarding..."
+	var local_ip = MultiplayerManager.get_local_ip()
+	status_label.text = "Server started! Local IP: " + local_ip + " (Getting public IP...)"
 	start_game_button.disabled = false
 	print("Server started callback received")
 
@@ -115,13 +116,23 @@ func _on_player_disconnected(peer_id):
 
 func _on_upnp_completed(success: bool):
 	"""Called when UPnP setup completes"""
+	var local_ip = MultiplayerManager.get_local_ip()
+
 	if success:
 		var public_ip = MultiplayerManager.get_public_ip()
-		status_label.text = "Server ready! Share this IP: " + public_ip
+		status_label.text = "Ready! Same WiFi: " + local_ip + " | Internet: " + public_ip
 		print("UPnP successful - Public IP: ", public_ip)
+		print("\n=== CONNECTION INFO ===")
+		print("Same WiFi/LAN: ", local_ip)
+		print("Internet: ", public_ip)
+		print("=====================\n")
 	else:
-		status_label.text = "Server started (Manual port forwarding may be needed - check console)"
-		print("UPnP failed - manual port forwarding required")
+		status_label.text = "Ready! Same WiFi: " + local_ip + " | Internet: needs port forwarding"
+		print("UPnP failed - manual port forwarding required for internet play")
+		print("\n=== CONNECTION INFO ===")
+		print("Same WiFi/LAN: ", local_ip)
+		print("Internet: Setup port forwarding (see console)")
+		print("=====================\n")
 
 ##############################################################################
 # LOADOUT SYSTEM

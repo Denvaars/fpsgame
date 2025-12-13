@@ -19,6 +19,7 @@ var players = {}  # Dictionary of peer_id -> player_info
 var upnp: UPNP = null
 var upnp_thread: Thread = null
 var public_ip: String = ""
+var local_ip: String = ""
 
 # Signals for network events
 signal player_connected(peer_id, player_info)
@@ -66,6 +67,11 @@ func create_server(port: int = DEFAULT_PORT):
 
 	print("✓ Server successfully started on port ", port)
 	print("✓ Server ID: ", multiplayer.get_unique_id())
+
+	# Get local IP
+	local_ip = _get_local_ip()
+	print("✓ Local IP: ", local_ip)
+	print("  → Players on same WiFi use: ", local_ip)
 
 	# Setup UPnP for port forwarding
 	_setup_upnp(port)
@@ -191,6 +197,38 @@ func _cleanup_upnp():
 func get_public_ip() -> String:
 	"""Get the public IP address (only available after UPnP setup)"""
 	return public_ip
+
+func get_local_ip() -> String:
+	"""Get the local IP address"""
+	return local_ip
+
+func _get_local_ip() -> String:
+	"""Detect the local IP address of this machine"""
+	var addresses = IP.get_local_addresses()
+
+	# Try to find a local network IP (192.168.x.x or 10.x.x.x)
+	for address in addresses:
+		# Skip localhost
+		if address.begins_with("127."):
+			continue
+		# Prefer 192.168.x.x addresses (most common for home networks)
+		if address.begins_with("192.168."):
+			return address
+		# Also accept 10.x.x.x and 172.16-31.x.x (other private ranges)
+		if address.begins_with("10."):
+			return address
+		var parts = address.split(".")
+		if parts.size() >= 2 and parts[0] == "172":
+			var second = int(parts[1])
+			if second >= 16 and second <= 31:
+				return address
+
+	# If no private IP found, return first non-localhost address
+	for address in addresses:
+		if not address.begins_with("127."):
+			return address
+
+	return "Unknown"
 
 ##############################################################################
 # NETWORK CALLBACKS

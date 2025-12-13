@@ -6,7 +6,7 @@
 extends Node
 
 # Network configuration
-const DEFAULT_PORT = 7654
+const DEFAULT_PORT = 7777  # Changed from 7654 to test if port is blocked
 const MAX_PLAYERS = 8
 
 # Player spawn points (we'll set these up later)

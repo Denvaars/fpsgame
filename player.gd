@@ -89,6 +89,13 @@ const SPEED_BOOST_DURATION = 5.0
 const SPEED_BOOST_COOLDOWN = 10.0
 #endregion
 
+#region HEALTH CONSTANTS
+const MAX_HEALTH = 100.0
+const MAX_SHIELD = 100.0
+const SHIELD_REGEN_DELAY = 3.0  # Time after taking damage before shield starts regenerating
+const SHIELD_REGEN_RATE = 20.0  # Shield points per second
+#endregion
+
 #region ENUMS
 # Movement state machine
 enum MovementState {
@@ -109,6 +116,8 @@ enum TacticalAbility { NONE, SPEED_BOOST }
 #region NODE REFERENCES
 @onready var camera = $Camera3D
 @onready var collision_shape = $CollisionShape3D
+@onready var health_bar = $Camera3D/UI/HealthBar
+@onready var shield_bar = $Camera3D/UI/ShieldBar
 @onready var stamina_bar = $Camera3D/UI/StaminaBar
 @onready var pickup_area = $PickupArea
 @onready var inventory_panel = $Camera3D/UI/InventoryPanel
@@ -117,11 +126,13 @@ enum TacticalAbility { NONE, SPEED_BOOST }
 @onready var tactical_cooldown_label = $Camera3D/UI/WeaponHUD/TacticalCooldown
 @onready var speed_boost_indicator = $Camera3D/UI/SpeedBoostIndicator
 @onready var crosshair = $Camera3D/UI/Crosshair
+@onready var crosshair_center = $Camera3D/UI/Crosshair/Center
 @onready var crosshair_top = $Camera3D/UI/Crosshair/Top
 @onready var crosshair_bottom = $Camera3D/UI/Crosshair/Bottom
 @onready var crosshair_left = $Camera3D/UI/Crosshair/Left
 @onready var crosshair_right = $Camera3D/UI/Crosshair/Right
 @onready var pickup_raycast = $Camera3D/PickupRaycast
+@onready var weapon_table_menu = $Camera3D/UI/WeaponTableMenu
 #endregion
 
 #region STATE VARIABLES
@@ -167,6 +178,13 @@ var current_weapon_index = 0
 var nearby_weapons = []
 var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
 var inventory_open = false
+var weapon_table_open = false  # Track if weapon table menu is open
+#endregion
+
+#region HEALTH SYSTEM VARIABLES
+var current_health = MAX_HEALTH
+var current_shield = MAX_SHIELD
+var time_since_damage = 0.0  # Time since last damage taken
 #endregion
 
 ##############################################################################
@@ -191,6 +209,10 @@ func _ready():
 	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 	speed_boost_indicator.visible = false
 
+	# Initialize health UI
+	_update_health_ui()
+	_style_health_bars()
+
 	# Show first weapon
 	switch_weapon(0)
 
@@ -199,8 +221,8 @@ func _initialize_weapons():
 	var weapon_nodes = camera.get_children()
 	for weapon in weapon_nodes:
 		match weapon.name:
-			"Weapon":   weapons[0] = weapon  # AK in slot 0
-			"Weapon2":  weapons[1] = weapon  # Second AK in slot 1
+			"AR15":     weapons[0] = weapon  # AR-15 in slot 0
+			"Shotgun":  weapons[1] = weapon  # Shotgun in slot 1
 			"Pistol":   weapons[2] = weapon  # Pistol in slot 2
 			"Knife":    weapons[3] = weapon  # Knife in slot 3
 
@@ -224,20 +246,46 @@ func _connect_signals():
 	ability_menu.get_node("VBoxContainer/TacticalNoneButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.NONE))
 	ability_menu.get_node("VBoxContainer/SpeedBoostButton").pressed.connect(_on_tactical_selected.bind(TacticalAbility.SPEED_BOOST))
 
+	# Weapon table menu buttons - organized by tabs
+	# Assault Rifles tab
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/AR15Button").pressed.connect(_on_weapon_table_select.bind("ar15"))
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/AK47Button").pressed.connect(_on_weapon_table_select.bind("ak47"))
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/M4A1Button").pressed.connect(_on_weapon_table_select.bind("m4a1"))
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/SCARButton").pressed.connect(_on_weapon_table_select.bind("scar"))
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/G36Button").pressed.connect(_on_weapon_table_select.bind("g36"))
+
+	# SMGs tab
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/SMGs/VBoxContainer/SMGButton").pressed.connect(_on_weapon_table_select.bind("smg"))
+
+	# Shotguns tab
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Shotguns/VBoxContainer/ShotgunButton").pressed.connect(_on_weapon_table_select.bind("shotgun"))
+
+	# Snipers tab
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Snipers/VBoxContainer/SniperButton").pressed.connect(_on_weapon_table_select.bind("sniper"))
+
+	# Pistols tab
+	weapon_table_menu.get_node("VBoxContainer/TabContainer/Pistols/VBoxContainer/PistolButton").pressed.connect(_on_weapon_table_select.bind("pistol"))
+
+	# Close button
+	weapon_table_menu.get_node("VBoxContainer/CloseButton").pressed.connect(_close_weapon_table_menu)
+
 ##############################################################################
 # INPUT HANDLING
 ##############################################################################
 
 func _input(event):
-	# Mouse look (only when not in inventory)
-	if event is InputEventMouseMotion and not inventory_open:
+	# Mouse look (only when not in inventory or weapon table menu)
+	if event is InputEventMouseMotion and not inventory_open and not weapon_table_open:
 		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
 		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
 		camera.rotation.x = clamp(camera.rotation.x, -PI/2, PI/2)
 
-	# Debug: show mouse
+	# ESC to close weapon table menu
 	if event.is_action_pressed("ui_cancel"):
-		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+		if weapon_table_open:
+			_close_weapon_table_menu()
+		else:
+			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
 
 	# Weapon switching
 	if event.is_action_pressed("weapon_1"): switch_weapon(0)
@@ -254,6 +302,10 @@ func _input(event):
 
 	# Tactical ability
 	if event.is_action_pressed("tactical_ability"): use_tactical_ability()
+
+	# Debug: Test damage system (K key)
+	if event is InputEventKey and event.pressed and event.keycode == KEY_K:
+		take_damage(25.0)  # Test with 25 damage
 
 ##############################################################################
 # PHYSICS & MOVEMENT STATE MACHINE
@@ -301,6 +353,11 @@ func _update_timers(delta):
 	# Update dash timer if dashing
 	if movement_state == MovementState.DASHING:
 		dash_timer += delta
+
+	# Update damage timer and regenerate shield
+	time_since_damage += delta
+	if time_since_damage >= SHIELD_REGEN_DELAY and current_shield < MAX_SHIELD:
+		recharge_shield(SHIELD_REGEN_RATE * delta)
 
 func _apply_gravity(delta):
 	"""Apply gravity when not on ground, with fall multiplier"""
@@ -781,8 +838,27 @@ func _update_ability_hud():
 
 func _update_crosshair(delta):
 	"""Update dynamic crosshair based on weapon spread"""
-	if not crosshair_top or not crosshair_bottom or not crosshair_left or not crosshair_right:
+	if not crosshair_top or not crosshair_bottom or not crosshair_left or not crosshair_right or not crosshair_center:
 		return
+
+	# Show only dot when aiming down sights
+	if weapons[current_weapon_index] != null:
+		var current_weapon = weapons[current_weapon_index]
+		if current_weapon.get("is_aiming") == true:
+			# Hide the four lines, show only the center dot
+			crosshair_top.visible = false
+			crosshair_bottom.visible = false
+			crosshair_left.visible = false
+			crosshair_right.visible = false
+			crosshair_center.visible = true
+			return
+		else:
+			# Show the four lines, hide the center dot
+			crosshair_top.visible = true
+			crosshair_bottom.visible = true
+			crosshair_left.visible = true
+			crosshair_right.visible = true
+			crosshair_center.visible = false
 
 	var gap = 2.0  # Base gap from center
 	var line_length = 8.0  # Length of each line
@@ -1008,19 +1084,22 @@ func drop_weapon_in_slot(slot: int):
 
 func get_weapon_type_from_name(weapon_name: String) -> String:
 	"""Convert weapon node name to weapon type string"""
-	if "Weapon" in weapon_name: return "ak47"
-	elif "AR15" in weapon_name: return "ar15"
+	if "AR15" in weapon_name: return "ar15"
+	elif "AK47" in weapon_name: return "ak47"
+	elif "M4A1" in weapon_name: return "m4a1"
+	elif "SCAR" in weapon_name: return "scar"
+	elif "G36" in weapon_name: return "g36"
 	elif "Shotgun" in weapon_name: return "shotgun"
 	elif "SMG" in weapon_name: return "smg"
 	elif "Sniper" in weapon_name: return "sniper"
 	elif "Pistol" in weapon_name: return "pistol"
 	elif "Knife" in weapon_name: return "knife"
-	return "ak47"
+	return "ar15"
 
 func _get_slot_for_weapon_type(weapon_type: String) -> int:
 	"""Determine which inventory slot a weapon type should go in"""
 	# Primary weapons go to slot 0 or 1
-	if weapon_type in ["ak47", "ar15", "shotgun", "smg", "sniper"]:
+	if weapon_type in ["ar15", "ak47", "m4a1", "scar", "g36", "shotgun", "smg", "sniper"]:
 		return 0 if weapons[0] == null else 1
 	elif weapon_type == "pistol":
 		return 2
@@ -1035,12 +1114,21 @@ func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
 
 	# Map weapon type to scene and name
 	match weapon_type:
-		"ak47":
-			weapon_scene = load("res://weapon.tscn")
-			weapon_name = "Weapon" if slot == 0 else "Weapon2"
 		"ar15":
 			weapon_scene = load("res://ar15.tscn")
 			weapon_name = "AR15"
+		"ak47":
+			weapon_scene = load("res://ak47.tscn")
+			weapon_name = "AK47"
+		"m4a1":
+			weapon_scene = load("res://m4a1.tscn")
+			weapon_name = "M4A1"
+		"scar":
+			weapon_scene = load("res://scar.tscn")
+			weapon_name = "SCAR"
+		"g36":
+			weapon_scene = load("res://g36.tscn")
+			weapon_name = "G36"
 		"shotgun":
 			weapon_scene = load("res://shotgun.tscn")
 			weapon_name = "Shotgun"
@@ -1104,3 +1192,117 @@ func _on_drop_slot_2():
 	"""Drop weapon from secondary slot"""
 	if weapons[2] != null:
 		drop_weapon_in_slot(2)
+
+##############################################################################
+# WEAPON TABLE SYSTEM
+##############################################################################
+
+func open_weapon_table_menu():
+	"""Open the weapon table menu - called by weapon table when player interacts"""
+	weapon_table_open = true
+	weapon_table_menu.visible = true
+	Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+func _close_weapon_table_menu():
+	"""Close the weapon table menu"""
+	weapon_table_open = false
+	weapon_table_menu.visible = false
+	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+func _on_weapon_table_select(weapon_type: String):
+	"""Handle weapon selection from table"""
+	# Determine which slot this weapon goes in
+	var slot = _get_slot_for_weapon_type(weapon_type)
+
+	# Remove existing weapon in that slot
+	if weapons[slot] != null:
+		weapons[slot].queue_free()
+		weapons[slot] = null
+
+	# Create new weapon with full ammo
+	var max_ammo = _get_max_ammo_for_weapon(weapon_type)
+	_create_weapon_in_slot(slot, weapon_type, max_ammo)
+
+	# Switch to the new weapon
+	switch_weapon(slot)
+
+	# Close menu
+	_close_weapon_table_menu()
+
+func _get_max_ammo_for_weapon(weapon_type: String) -> int:
+	"""Get the maximum ammo for a weapon type"""
+	match weapon_type:
+		"ar15": return 30
+		"ak47": return 30
+		"m4a1": return 30
+		"scar": return 30
+		"g36": return 30
+		"shotgun": return 8
+		"smg": return 30
+		"sniper": return 5
+		"pistol": return 15
+		_: return 30
+
+##############################################################################
+# HEALTH SYSTEM
+##############################################################################
+
+func take_damage(amount: float):
+	"""Apply damage to player - depletes shield first, then health"""
+	if amount <= 0:
+		return
+
+	# Reset damage timer for shield regeneration
+	time_since_damage = 0.0
+
+	# Apply damage to shield first
+	if current_shield > 0:
+		var shield_damage = min(amount, current_shield)
+		current_shield -= shield_damage
+		amount -= shield_damage
+
+	# Apply remaining damage to health
+	if amount > 0:
+		current_health -= amount
+		current_health = max(0, current_health)
+
+	# Update UI
+	_update_health_ui()
+
+	# Check for death
+	if current_health <= 0:
+		_on_player_death()
+
+func heal(amount: float):
+	"""Heal player health"""
+	current_health = min(current_health + amount, MAX_HEALTH)
+	_update_health_ui()
+
+func recharge_shield(amount: float):
+	"""Recharge shield"""
+	current_shield = min(current_shield + amount, MAX_SHIELD)
+	_update_health_ui()
+
+func _update_health_ui():
+	"""Update health and shield bars"""
+	if health_bar:
+		health_bar.value = (current_health / MAX_HEALTH) * 100.0
+	if shield_bar:
+		shield_bar.value = (current_shield / MAX_SHIELD) * 100.0
+
+func _style_health_bars():
+	"""Apply visual styling to health and shield bars"""
+	# Create StyleBoxFlat for health bar (red)
+	var health_style = StyleBoxFlat.new()
+	health_style.bg_color = Color(0.8, 0.1, 0.1)  # Red
+	health_bar.add_theme_stylebox_override("fill", health_style)
+
+	# Create StyleBoxFlat for shield bar (cyan/blue)
+	var shield_style = StyleBoxFlat.new()
+	shield_style.bg_color = Color(0.2, 0.6, 1.0)  # Cyan blue
+	shield_bar.add_theme_stylebox_override("fill", shield_style)
+
+func _on_player_death():
+	"""Handle player death"""
+	print("Player died!")
+	# TODO: Implement respawn system or game over screen

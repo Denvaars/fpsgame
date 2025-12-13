@@ -1,6 +1,6 @@
-[gd_scene load_steps=3 format=3 uid="uid://brrl2n3nuy2c0"]
+[gd_scene load_steps=3 format=3 uid="uid://bts1imalbnc7o"]
 
-[ext_resource type="Script" uid="uid://bsewfyi4dyxl4" path="res://weapon.gd" id="1_weapon"]
+[ext_resource type="Script" path="res://weapon.gd" id="1_weapon"]
 [ext_resource type="PackedScene" uid="uid://nu8it4pdewiu" path="res://ak-12.glb" id="2_o2wld"]
 
 [node name="Weapon" type="Node3D"]

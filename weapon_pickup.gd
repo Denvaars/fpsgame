@@ -1,7 +1,7 @@
 extends RigidBody3D
 
-# Weapon type: "ak47", "pistol", "knife", "ar15", "shotgun", "smg", "sniper"
-@export var weapon_type: String = "ak47"
+# Weapon type: "ar15", "ak47", "m4a1", "scar", "g36", "shotgun", "smg", "sniper", "pistol", "knife"
+@export var weapon_type: String = "ar15"
 @export var ammo: int = 30
 
 @onready var mesh_instance = $MeshInstance3D
@@ -13,13 +13,16 @@ var weapon_model_node: Node3D = null
 
 # Map weapon types to their scene files
 const WEAPON_SCENES = {
-	"ak47": "res://weapon.tscn",
-	"pistol": "res://pistol.tscn",
-	"knife": "res://knife.tscn",
 	"ar15": "res://ar15.tscn",
+	"ak47": "res://ak47.tscn",
+	"m4a1": "res://m4a1.tscn",
+	"scar": "res://scar.tscn",
+	"g36": "res://g36.tscn",
 	"shotgun": "res://shotgun.tscn",
 	"smg": "res://smg.tscn",
-	"sniper": "res://sniper.tscn"
+	"sniper": "res://sniper.tscn",
+	"pistol": "res://pistol.tscn",
+	"knife": "res://knife.tscn"
 }
 
 func _ready():

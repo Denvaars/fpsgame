@@ -1,0 +1,45 @@
+[gd_scene load_steps=3 format=3 uid="uid://m4a1_scene"]
+
+[ext_resource type="Script" path="res://m4a1.gd" id="1"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_m4a1"]
+size = Vector3(0.08, 0.08, 0.7)
+
+[node name="M4A1" type="Node3D"]
+script = ExtResource("1")
+
+[node name="RayCast3D" type="RayCast3D" parent="."]
+enabled = true
+target_position = Vector3(0, 0, -1000)
+
+[node name="WeaponModel" type="Node3D" parent="."]
+
+[node name="Body" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.95, 0, 0, 0, 0.95, 0, 0, 0, 0.9, 0, 0, -0.2)
+mesh = SubResource("BoxMesh_m4a1")
+
+[node name="CompactStock" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.85, 0, 0, 0, 0.85, 0, 0, 0, 0.6, 0, 0, 0.15)
+mesh = SubResource("BoxMesh_m4a1")
+
+[node name="Barrel" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.42, 0, 0, 0, 0.42, 0, 0, 0, 1.5, 0, 0, -0.7)
+mesh = SubResource("BoxMesh_m4a1")
+
+[node name="HandGuard" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.55, 0, 0, 0, 0.55, 0, 0, 0, 1.0, 0, -0.01, -0.45)
+mesh = SubResource("BoxMesh_m4a1")
+
+[node name="Magazine" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.45, 0, 0, 0, 0.8, 0, 0, 0, 0.5, 0, -0.07, -0.1)
+mesh = SubResource("BoxMesh_m4a1")
+
+[node name="CarryHandle" type="MeshInstance3D" parent="WeaponModel"]
+transform = Transform3D(0.3, 0, 0, 0, 0.25, 0, 0, 0, 0.4, 0, 0.065, -0.05)
+mesh = SubResource("BoxMesh_m4a1")
+
+[node name="MuzzleFlash" type="OmniLight3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, -1.3)
+visible = false
+light_color = Color(1, 0.8, 0.3, 1)
+light_energy = 3.0

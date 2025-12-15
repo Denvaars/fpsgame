@@ -146,6 +146,22 @@ enum TacticalAbility { NONE, STIM, PHASE }
 @onready var crosshair_right = $Camera3D/UI/Crosshair/Right
 @onready var pickup_raycast = $Camera3D/PickupRaycast
 @onready var weapon_table_menu = $Camera3D/UI/WeaponTableMenu
+
+# Hitmarker (4 diagonal lines forming an X)
+var hitmarker_top_right: ColorRect = null
+var hitmarker_bottom_right: ColorRect = null
+var hitmarker_top_left: ColorRect = null
+var hitmarker_bottom_left: ColorRect = null
+var hitmarker_timer: float = 0.0
+const HITMARKER_DURATION = 0.1
+const HITMARKER_LINE_LENGTH = 10.0
+const HITMARKER_LINE_WIDTH = 2.0
+const HITMARKER_OFFSET = 8.0  # Distance from center
+
+# Hitmarker audio (local only)
+var hitmarker_sound: AudioStreamPlayer = null
+var shield_break_sound: AudioStreamPlayer = null
+var kill_sound: AudioStreamPlayer = null
 #endregion
 
 #region STATE VARIABLES
@@ -219,6 +235,14 @@ const RESPAWN_TIME = 5.0  # Seconds until respawn
 var is_local_player = false  # Is this the player controlled by this client?
 var network_stance_height = NORMAL_HEIGHT  # Synced stance height for remote players
 var network_weapon_index = 0  # Synced weapon index for remote players
+
+# Position synchronization
+var position_buffer = []  # Buffer of received network positions [{pos, rot, timestamp}]
+const POSITION_SYNC_RATE = 0.05  # Send position updates every 50ms (20 times per second)
+var position_sync_timer = 0.0
+const INTERPOLATION_DELAY = 0.05  # Interpolate 50ms behind to smooth network jitter (1x sync rate)
+const SNAP_THRESHOLD = 2.0  # If position differs by more than this, snap immediately
+var network_time = 0.0  # Track time for interpolation
 #endregion
 
 ##############################################################################
@@ -230,6 +254,9 @@ func _ready():
 	print("Player name: ", name)
 	print("Multiplayer authority: ", get_multiplayer_authority())
 	print("My ID: ", multiplayer.get_unique_id())
+
+	# Add to players group for easy lookup
+	add_to_group("players")
 
 	# Check if this player is controlled by this client
 	is_local_player = is_multiplayer_authority()
@@ -267,6 +294,11 @@ func _ready():
 	ability_menu.visible = false
 
 	stim_indicator.visible = false
+
+	# Create hitmarker UI (only for local player)
+	if is_local_player:
+		_create_hitmarker()
+		_create_hitmarker_audio()
 
 	# Initialize health UI
 	_update_health_ui()
@@ -468,25 +500,45 @@ func _input(event):
 ##############################################################################
 
 func _process(delta):
-	"""Handle visual updates for remote players"""
+	"""Handle visual updates and network time"""
+	# Update network time for all players
+	network_time += delta
+
 	if not is_local_player:
 		# Update remote player visual stance
 		_update_remote_player_visuals(delta)
 
 func _physics_process(delta):
-	# Only process physics for local player - remote players are synced via MultiplayerSynchronizer
-	if not is_local_player:
+	# Handle death
+	if is_dead:
+		if is_local_player:
+			_handle_respawn_timer(delta)
 		return
 
-	# Handle death and respawn
-	if is_dead:
-		_handle_respawn_timer(delta)
-		return  # Skip all other processing when dead
+	# Each client processes their own player's movement locally (for responsiveness)
+	if is_local_player:
+		_process_player_movement(delta)
 
+		# Broadcast position to all other clients periodically
+		position_sync_timer += delta
+		if position_sync_timer >= POSITION_SYNC_RATE:
+			position_sync_timer = 0.0
+			# Each client broadcasts their player's position to everyone
+			_sync_position.rpc(global_position, rotation.y, velocity)
+	else:
+		# Remote players: interpolate to synced position
+		_interpolate_to_server_position(delta)
+
+func _process_player_movement(delta):
+	"""Core movement processing"""
 	# Update timers
 	_update_timers(delta)
 
-	# Apply gravity based on current state
+	# Update hitmarker fade (local player only)
+	if is_local_player:
+		_update_hitmarker(delta)
+
+	# Apply gravity
 	_apply_gravity(delta)
 
 	# Update movement state machine
@@ -495,25 +547,27 @@ func _physics_process(delta):
 	# Handle sprint and stamina
 	_handle_sprint_and_stamina(delta)
 
-	# Handle camera FOV based on movement
-	_update_camera_fov(delta)
+	# Handle camera FOV (local player only)
+	if is_local_player:
+		_update_camera_fov(delta)
 
-	# Process movement based on current state
+	# Process movement
 	_process_movement(delta)
 
-	# Update stance (height and camera position)
+	# Update stance
 	_update_stance(delta)
 
-	# Apply final movement
+	# Apply movement
 	move_and_slide()
 
 	# Update ability cooldowns
 	_update_ability_cooldowns(delta)
 
-	# Update HUD
-	_update_hud(delta)
+	# Update HUD (local player only)
+	if is_local_player:
+		_update_hud(delta)
 
-	# Check if player fell off the map
+	# Check if fell off map
 	if global_position.y < DEATH_HEIGHT:
 		if not is_dead:
 			_on_player_death()
@@ -1627,6 +1681,118 @@ func _style_health_bars():
 	shield_style.bg_color = Color(0.2, 0.6, 1.0)  # Cyan blue
 	shield_bar.add_theme_stylebox_override("fill", shield_style)
 
+func _create_hitmarker():
+	"""Create the hitmarker UI element - 4 diagonal lines forming an X"""
+	var ui = $Camera3D/UI
+
+	# Helper to create a diagonal line
+	var create_line = func(offset_x: float, offset_y: float, rotation: float) -> ColorRect:
+		var line = ColorRect.new()
+		line.color = Color(1, 1, 1, 0)  # Start invisible
+		line.size = Vector2(HITMARKER_LINE_LENGTH, HITMARKER_LINE_WIDTH)
+		line.anchor_left = 0.5
+		line.anchor_right = 0.5
+		line.anchor_top = 0.5
+		line.anchor_bottom = 0.5
+		# Set pivot to center of the line for proper rotation
+		line.pivot_offset = Vector2(HITMARKER_LINE_LENGTH / 2, HITMARKER_LINE_WIDTH / 2)
+		line.position = Vector2(offset_x - HITMARKER_LINE_LENGTH / 2, offset_y - HITMARKER_LINE_WIDTH / 2)
+		line.rotation_degrees = rotation
+		ui.add_child(line)
+		return line
+
+	# Create 4 lines forming an X
+	# Top-right diagonal (goes from center to upper-right)
+	hitmarker_top_right = create_line.call(HITMARKER_OFFSET, -HITMARKER_OFFSET, -45)
+
+	# Bottom-right diagonal (goes from center to lower-right)
+	hitmarker_bottom_right = create_line.call(HITMARKER_OFFSET, HITMARKER_OFFSET, 45)
+
+	# Top-left diagonal (goes from center to upper-left)
+	hitmarker_top_left = create_line.call(-HITMARKER_OFFSET, -HITMARKER_OFFSET, 45)
+
+	# Bottom-left diagonal (goes from center to lower-left)
+	hitmarker_bottom_left = create_line.call(-HITMARKER_OFFSET, HITMARKER_OFFSET, -45)
+
+func _create_hitmarker_audio():
+	"""Create audio players for hitmarker sounds (local only)"""
+	# Regular hit sound
+	hitmarker_sound = AudioStreamPlayer.new()
+	hitmarker_sound.stream = load("res://sounds/hit_marker.wav")
+	hitmarker_sound.bus = "Master"
+	add_child(hitmarker_sound)
+
+	# Shield break sound
+	shield_break_sound = AudioStreamPlayer.new()
+	shield_break_sound.stream = load("res://sounds/shield_break.wav")
+	shield_break_sound.bus = "Master"
+	add_child(shield_break_sound)
+
+	# Kill sound
+	kill_sound = AudioStreamPlayer.new()
+	kill_sound.stream = load("res://sounds/kill.wav")
+	kill_sound.bus = "Master"
+	add_child(kill_sound)
+
+func show_hitmarker(hit_type: String):
+	"""Show hitmarker with color based on damage type"""
+	print(">>> show_hitmarker called with type: ", hit_type)
+	print("    hitmarker_top_right exists: ", hitmarker_top_right != null)
+	print("    is_local_player: ", is_local_player)
+
+	if not hitmarker_top_right or not is_local_player:
+		print("    SKIP: Missing hitmarker or not local player")
+		return
+
+	# Set color based on hit_type
+	var hit_color: Color
+	match hit_type:
+		"shield_break":  # Shield broke (blue + shield break sound)
+			hit_color = Color(0.3, 0.7, 1.0, 1.0)
+			if shield_break_sound:
+				shield_break_sound.play()
+		"shield":  # Hit shield (not breaking) (blue + regular sound)
+			hit_color = Color(0.3, 0.7, 1.0, 1.0)
+			if hitmarker_sound:
+				hitmarker_sound.play()
+		"health":  # Hit health directly (white + regular sound)
+			hit_color = Color(1.0, 1.0, 1.0, 1.0)
+			if hitmarker_sound:
+				hitmarker_sound.play()
+		"kill":    # Kill (red + kill sound)
+			hit_color = Color(1.0, 0.2, 0.2, 1.0)
+			if kill_sound:
+				kill_sound.play()
+		_:
+			hit_color = Color(1.0, 1.0, 1.0, 1.0)
+			if hitmarker_sound:
+				hitmarker_sound.play()
+
+	# Apply color to all 4 lines
+	hitmarker_top_right.color = hit_color
+	hitmarker_bottom_right.color = hit_color
+	hitmarker_top_left.color = hit_color
+	hitmarker_bottom_left.color = hit_color
+
+	# Reset timer
+	hitmarker_timer = HITMARKER_DURATION
+
+	print("    Hitmarker displayed! Color: ", hit_color, " Timer: ", hitmarker_timer)
+
+func _update_hitmarker(delta):
+	"""Hide hitmarker after duration expires"""
+	if not hitmarker_top_right:
+		return
+
+	if hitmarker_timer > 0:
+		hitmarker_timer -= delta
+		# Instantly hide when timer expires
+		if hitmarker_timer <= 0:
+			hitmarker_top_right.color.a = 0
+			hitmarker_bottom_right.color.a = 0
+			hitmarker_top_left.color.a = 0
+			hitmarker_bottom_left.color.a = 0
+
 func _on_player_death():
 	"""Handle player death"""
 	print("Player died!")
@@ -1765,6 +1931,134 @@ func receive_damage(damage: float):
 		print("Received ", damage, " damage from another player")
 
 @rpc("any_peer", "call_local", "reliable")
+func receive_damage_with_feedback(damage: float, shooter_id: int):
+	"""Receive damage and send feedback for accurate hitmarkers"""
+	# Only process on the victim's client
+	if not is_local_player:
+		return
+
+	# Get health/shield BEFORE damage
+	var shield_before = current_shield
+	var health_before = current_health
+	var total_before = shield_before + health_before
+
+	# Apply damage
+	take_damage(damage)
+
+	# Determine hit type based on what actually happened
+	var hit_type = "health"
+
+	if total_before <= damage:
+		hit_type = "kill"  # Killed them
+	elif shield_before > 0 and damage >= shield_before:
+		hit_type = "shield_break"  # Broke their shield
+	elif shield_before > 0:
+		hit_type = "shield"  # Hit shield but didn't break it
+	else:
+		hit_type = "health"  # Hit health directly
+
+	# Send feedback back to server
+	_send_damage_feedback.rpc_id(1, shooter_id, hit_type)
+
+@rpc("any_peer", "call_local", "reliable")
+func _send_damage_feedback(shooter_id: int, hit_type: String):
+	"""Victim sends damage feedback to server, server forwards to shooter"""
+	# Only process on server
+	if not multiplayer.is_server():
+		return
+
+	print("Server received damage feedback: '", hit_type, "' for shooter ", shooter_id)
+
+	# Find the shooter's player instance by their network authority
+	var players = get_tree().get_nodes_in_group("players")
+	for player in players:
+		if player.get_multiplayer_authority() == shooter_id:
+			# Found the shooter's player instance - send hitmarker to them
+			player._receive_hit_confirmation.rpc_id(shooter_id, hit_type)
+			print("Sent hitmarker to shooter's player instance: ", player.name)
+			return
+
+	print("ERROR: Could not find shooter's player instance for peer ", shooter_id)
+
+@rpc("any_peer", "call_local", "reliable")
+func request_hit_validation(target_path: NodePath, damage: float, shooter_id: int):
+	"""Client requests server to validate and apply damage"""
+	print("=== HIT VALIDATION REQUEST ===")
+	print("  Server? ", multiplayer.is_server())
+	print("  Target path: ", target_path)
+	print("  Damage: ", damage)
+	print("  Shooter ID: ", shooter_id)
+
+	# Only process on server
+	if not multiplayer.is_server():
+		print("  SKIP: Not server")
+		return
+
+	# Get the target node (use absolute path from root)
+	var target = get_tree().root.get_node_or_null(target_path)
+	print("  Target found: ", target != null)
+	if target == null or not target.has_method("take_damage"):
+		print("  FAIL: Target not found or no take_damage method")
+		return
+
+	# Validate target is not dead
+	if target.get("is_dead") != null and target.is_dead:
+		print("  FAIL: Target is already dead")
+		return
+
+	# Get target's current health/shield before damage
+	var current_shield = 0
+	var current_health = 0
+	if target.get("current_shield") != null:
+		current_shield = target.current_shield
+	if target.get("current_health") != null:
+		current_health = target.current_health
+
+	# Check if target is a player or a static target
+	var is_player = target.get("is_local_player") != null
+
+	if is_player:
+		# For players: send damage with feedback request
+		# Victim will calculate accurate hitmarker and send it back
+		target.receive_damage_with_feedback.rpc(damage, shooter_id)
+		print("Server sent damage to player, waiting for feedback")
+	else:
+		# For targets: calculate hitmarker server-side (targets have synced health)
+		var hit_type = "health"  # Default
+		var total_health = current_health + current_shield
+
+		if total_health <= damage:
+			hit_type = "kill"  # Red for kill
+		elif current_shield > 0 and damage >= current_shield:
+			hit_type = "shield_break"  # Shield break sound + blue
+		elif current_shield > 0:
+			hit_type = "shield"  # Regular hit sound + blue
+		else:
+			hit_type = "health"  # Regular hit sound + white
+
+		# Apply damage to target via RPC
+		target.receive_damage.rpc(damage)
+
+		# Find the shooter's player instance and send hitmarker
+		print("Server sending hitmarker '", hit_type, "' to shooter ", shooter_id)
+		var players = get_tree().get_nodes_in_group("players")
+		for player in players:
+			if player.get_multiplayer_authority() == shooter_id:
+				player._receive_hit_confirmation.rpc_id(shooter_id, hit_type)
+				print("Sent hitmarker to shooter's player instance: ", player.name)
+				return
+
+@rpc("authority", "call_local", "reliable")
+func _receive_hit_confirmation(hit_type: String):
+	"""Receive hit confirmation from server and show hitmarker"""
+	print("Client received hitmarker confirmation: ", hit_type, " (is_local_player: ", is_local_player, ")")
+	if is_local_player and has_method("show_hitmarker"):
+		print("Showing hitmarker: ", hit_type)
+		show_hitmarker(hit_type)
+	else:
+		print("Not showing hitmarker - not local player or no show_hitmarker method")
+
+@rpc("any_peer", "call_local", "reliable")
 func _sync_stim_start():
 	"""Sync stim activation to other players"""
 	# Only update for remote players
@@ -1839,3 +2133,84 @@ func _sync_phase_end():
 		return
 
 	phase_deactivating = false
+
+##############################################################################
+# POSITION INTERPOLATION
+##############################################################################
+
+func _interpolate_to_server_position(delta):
+	"""Smooth buffered interpolation for remote players"""
+	# Need at least 2 positions to interpolate
+	if position_buffer.size() < 2:
+		return
+
+	# Calculate render time (current time minus interpolation delay)
+	var render_time = network_time - INTERPOLATION_DELAY
+
+	# Find the two positions to interpolate between
+	var from_pos = null
+	var to_pos = null
+
+	for i in range(position_buffer.size() - 1):
+		var pos0 = position_buffer[i]
+		var pos1 = position_buffer[i + 1]
+
+		# Check if render_time falls between these two positions
+		if pos0["timestamp"] <= render_time and render_time <= pos1["timestamp"]:
+			from_pos = pos0
+			to_pos = pos1
+			break
+
+	# If we didn't find a bracket, use the two most recent positions
+	if from_pos == null:
+		if render_time < position_buffer[0]["timestamp"]:
+			# We're too far ahead, snap to first position
+			global_position = position_buffer[0]["pos"]
+			rotation.y = position_buffer[0]["rot"]
+			return
+		else:
+			# Use the two most recent positions
+			from_pos = position_buffer[position_buffer.size() - 2]
+			to_pos = position_buffer[position_buffer.size() - 1]
+
+	# Calculate interpolation factor
+	var time_diff = to_pos["timestamp"] - from_pos["timestamp"]
+	var t = 0.0
+	if time_diff > 0:
+		t = (render_time - from_pos["timestamp"]) / time_diff
+		t = clamp(t, 0.0, 1.0)
+
+	# Interpolate position and rotation
+	var target_pos = from_pos["pos"].lerp(to_pos["pos"], t)
+	var target_rot = lerp_angle(from_pos["rot"], to_pos["rot"], t)
+
+	# Check if we need to snap due to large difference
+	var distance = global_position.distance_to(target_pos)
+	if distance > SNAP_THRESHOLD:
+		global_position = target_pos
+		rotation.y = target_rot
+	else:
+		global_position = target_pos
+		rotation.y = target_rot
+
+	# Clean up old positions (keep only last 10)
+	while position_buffer.size() > 10:
+		position_buffer.pop_front()
+
+@rpc("any_peer", "unreliable_ordered")
+func _sync_position(pos: Vector3, rot: float, vel: Vector3):
+	"""Receive position update from other clients"""
+	# Don't process our own position updates
+	if is_local_player:
+		return
+
+	# Add position to buffer with timestamp
+	position_buffer.append({
+		"pos": pos,
+		"rot": rot,
+		"timestamp": network_time
+	})
+
+	# Keep buffer from growing too large
+	if position_buffer.size() > 10:
+		position_buffer.pop_front()

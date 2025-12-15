@@ -2,20 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cgpvur0thmsx5"
-path.s3tc="res://.godot/imported/ak-12_3.png-4b1bc61ddf22945986096cc142ba6b30.s3tc.ctex"
+uid="uid://dmckohyt7u0gh"
+path.s3tc="res://.godot/imported/ar15_reticle.png-43d15cf8220cb8ab5c31744e41470154.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "0584a6b9fa40e35cee4507eb38755db5"
+"md5": "c2ef959ba060cfc7bd4501b964aaba4e"
 }
 
 [deps]
 
-source_file="res://ak-12_3.png"
-dest_files=["res://.godot/imported/ak-12_3.png-4b1bc61ddf22945986096cc142ba6b30.s3tc.ctex"]
+source_file="res://ar15_reticle.png"
+dest_files=["res://.godot/imported/ar15_reticle.png-43d15cf8220cb8ab5c31744e41470154.s3tc.ctex"]
 
 [params]
 
@@ -25,12 +25,12 @@ compress/lossy_quality=0.7
 compress/uastc_level=0
 compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
-compress/normal_map=1
+compress/normal_map=0
 compress/channel_pack=0
 mipmaps/generate=true
 mipmaps/limit=-1
-roughness/mode=1
-roughness/src_normal="res://models/ak-12_3.png"
+roughness/mode=0
+roughness/src_normal=""
 process/channel_remap/red=0
 process/channel_remap/green=1
 process/channel_remap/blue=2

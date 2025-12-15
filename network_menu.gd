@@ -77,8 +77,8 @@ func _on_start_game_pressed():
 
 @rpc("authority", "call_local", "reliable")
 func _load_level():
-	"""Load the test level (called on all peers)"""
-	get_tree().change_scene_to_file("res://test_level.tscn")
+	"""Load the level (called on all peers)"""
+	get_tree().change_scene_to_file("res://nuke_town.tscn")
 
 func _on_server_started():
 	"""Called when server successfully starts"""

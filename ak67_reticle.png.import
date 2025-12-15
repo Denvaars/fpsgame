@@ -2,20 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bcwi0rehfp8ij"
-path.s3tc="res://.godot/imported/ak-12_1.png-22af00107817080d7374294b40c31e3f.s3tc.ctex"
+uid="uid://c13wynx88qye7"
+path.s3tc="res://.godot/imported/ak67_reticle.png-7849790a72f1930e4612ca780cedc647.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "3a1bc91e17213de478b7bbec7d9483fe"
+"md5": "c2ef959ba060cfc7bd4501b964aaba4e"
 }
 
 [deps]
 
-source_file="res://ak-12_1.png"
-dest_files=["res://.godot/imported/ak-12_1.png-22af00107817080d7374294b40c31e3f.s3tc.ctex"]
+source_file="res://ak67_reticle.png"
+dest_files=["res://.godot/imported/ak67_reticle.png-7849790a72f1930e4612ca780cedc647.s3tc.ctex"]
 
 [params]
 

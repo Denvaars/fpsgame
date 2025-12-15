@@ -15,7 +15,7 @@ const FIRE_MODE = "SEMI_AUTO"  # "FULL_AUTO" or "SEMI_AUTO"
 #endregion
 
 #region ADS CONSTANTS
-const ADS_FOV = 30.0  # High zoom when scoped
+const ADS_FOV = 15.0  # High zoom when scoped
 const HIP_POSITION = Vector3(0.3, -0.2, -0.4)  # Default weapon position
 const ADS_POSITION = Vector3(0, -0.15, -0.3)  # Position when aiming
 const ADS_TRANSITION_SPEED = 10.0  # Slower ADS for heavy weapon
@@ -367,9 +367,18 @@ func _handle_bullet_impact(result: Dictionary):
 		# Make sure we didn't hit ourselves
 		var player_parent = camera.get_parent()
 		if collider != player_parent:
-			# Send damage to the victim's client via RPC
-			collider.receive_damage.rpc(DAMAGE)
-			print("Hit player: ", collider.name, " for ", DAMAGE, " damage")
+			# SERVER-SIDE HIT VALIDATION
+			# Send hit request to server for validation
+			if player_parent and player_parent.has_method("request_hit_validation"):
+				# Get target's path for server validation
+				var target_path = collider.get_path()
+				var shooter_id = multiplayer.get_unique_id()
+
+				# Request server to validate and apply damage
+				# Server will send back hitmarker type
+				player_parent.request_hit_validation.rpc_id(1, target_path, DAMAGE, shooter_id)
+
+			print("Hit registered: ", collider.name, " for ", DAMAGE, " damage")
 		else:
 			print("Prevented self-damage")
 	else:

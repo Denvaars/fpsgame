@@ -2,20 +2,20 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://dlpfbyebq5bs7"
-path.s3tc="res://.godot/imported/ak-12_0.png-7c0ab0e216368d0e4f1059f4be8ff91d.s3tc.ctex"
+uid="uid://citwvtyh6qjxe"
+path.s3tc="res://.godot/imported/nuketown_from_call_of_duty._1.jpg-0fc14738884c1cc1631a829f0c108fd0.s3tc.ctex"
 metadata={
 "imported_formats": ["s3tc_bptc"],
 "vram_texture": true
 }
 generator_parameters={
-"md5": "a4e5f754cb9974e9aa6d551134485bc9"
+"md5": "0e465570d29e44d11e9a51b99f81ad60"
 }
 
 [deps]
 
-source_file="res://ak-12_0.png"
-dest_files=["res://.godot/imported/ak-12_0.png-7c0ab0e216368d0e4f1059f4be8ff91d.s3tc.ctex"]
+source_file="res://nuketown_from_call_of_duty._1.jpg"
+dest_files=["res://.godot/imported/nuketown_from_call_of_duty._1.jpg-0fc14738884c1cc1631a829f0c108fd0.s3tc.ctex"]
 
 [params]
 

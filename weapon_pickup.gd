@@ -10,9 +10,11 @@ extends RigidBody3D
 
 var can_pickup = true
 var weapon_model_node: Node3D = null
+var attachment_config: Dictionary = {}  # Store equipped attachments
 
 # Map weapon types to their scene files
 const WEAPON_SCENES = {
+	"test_ar15": "res://base_weapon.tscn",
 	"ar15": "res://ar15.tscn",
 	"ak47": "res://ak47.tscn",
 	"m4a1": "res://m4a1.tscn",
@@ -47,24 +49,36 @@ func update_weapon_model():
 			# Instance the weapon
 			var weapon_instance = weapon_scene.instantiate()
 
+			# Special handling for modular BaseWeapon
+			if weapon_type == "test_ar15":
+				# Initialize BaseWeapon with config
+				var config = WeaponDefaults.create_test_ar15_config()
+				# Restore saved attachments
+				if not attachment_config.is_empty():
+					config.equipped_attachments = attachment_config.duplicate()
+				weapon_instance.initialize(config)
+				# Wait a frame for model to load
+				await get_tree().process_frame
+
 			# Find the WeaponModel node
 			var weapon_model = weapon_instance.get_node_or_null("WeaponModel")
 			if weapon_model:
-				# Duplicate the weapon model
-				weapon_model_node = weapon_model.duplicate()
+				# Duplicate the weapon model with all children (deep copy)
+				weapon_model_node = weapon_model.duplicate(DUPLICATE_USE_INSTANTIATION | DUPLICATE_SIGNALS | DUPLICATE_GROUPS | DUPLICATE_SCRIPTS)
 				add_child(weapon_model_node)
 
 				# Position and scale for world display
 				weapon_model_node.position = Vector3.ZERO
 				weapon_model_node.rotation_degrees = Vector3(0, 0, 90)  # Rotate to lay flat on side
-				weapon_model_node.scale = Vector3(1.5, 1.5, 1.5)  # Scale up a bit
+				# Keep same scale as when holding (already scaled to 0.035 in base_weapon.tscn)
 
 			# Clean up the temporary instance
 			weapon_instance.queue_free()
 
-func set_weapon_data(type: String, current_ammo: int):
+func set_weapon_data(type: String, current_ammo: int, attachments: Dictionary = {}):
 	weapon_type = type
 	ammo = current_ammo
+	attachment_config = attachments
 	update_weapon_model()
 
 func get_weapon_type() -> String:
@@ -72,3 +86,6 @@ func get_weapon_type() -> String:
 
 func get_ammo() -> int:
 	return ammo
+
+func get_attachment_config() -> Dictionary:
+	return attachment_config

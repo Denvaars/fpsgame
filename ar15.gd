@@ -6,7 +6,7 @@ extends Node3D
 
 #region WEAPON STATS
 const WEAPON_NAME = "AR-15"
-const DAMAGE = 28.0
+const DAMAGE = 17.0
 const FIRE_RATE = 0.08  # Faster than AK
 const MAX_AMMO = 30
 const RELOAD_TIME = 1.8
@@ -32,6 +32,18 @@ const CROUCH_POSITION = Vector3(0.25, -0.15, -0.35)  # Slight adjust
 const CROUCH_ROTATION = Vector3(-5, 5, 25)  # Tilt left like Apex
 
 const ANIM_TRANSITION_SPEED = 12.0  # Speed of weapon position/rotation transitions
+#endregion
+
+#region VISUAL RECOIL CONSTANTS
+# Visual gun kick when shooting (separate from camera recoil)
+const RECOIL_KICK_AMOUNT = Vector3(0.02, 0.01, 0.08)  # X (up), Y (side), Z (back)
+const RECOIL_KICK_ROTATION = Vector3(-3.0, 0.0, 0.0)  # Slight upward rotation
+const RECOIL_KICK_SPEED = 25.0  # How fast the gun kicks back
+const RECOIL_RETURN_SPEED = 12.0  # How fast the gun returns to position
+
+# Strafe tilt animation
+const STRAFE_TILT_ANGLE = 3.0  # Degrees to tilt when strafing
+const STRAFE_TILT_SPEED = 8.0  # How fast the tilt animates
 #endregion
 
 #region RECOIL CONSTANTS
@@ -375,25 +387,14 @@ func _handle_bullet_impact(result: Dictionary):
 		if collider != player_parent:
 			# SERVER-SIDE HIT VALIDATION
 			# Send hit request to server for validation
-			print("Player parent: ", player_parent)
-			print("Has request_hit_validation method: ", player_parent.has_method("request_hit_validation") if player_parent else false)
-
 			if player_parent and player_parent.has_method("request_hit_validation"):
 				# Get target's path for server validation
 				var target_path = collider.get_path()
 				var shooter_id = multiplayer.get_unique_id()
 
-				print("Calling request_hit_validation RPC:")
-				print("  Target path: ", target_path)
-				print("  Damage: ", DAMAGE)
-				print("  Shooter ID: ", shooter_id)
-
 				# Request server to validate and apply damage
 				# Server will send back hitmarker type
 				player_parent.request_hit_validation.rpc_id(1, target_path, DAMAGE, shooter_id)
-				print("  RPC called!")
-			else:
-				print("FAIL: No player_parent or no request_hit_validation method!")
 
 			print("Hit registered: ", collider.name, " for ", DAMAGE, " damage")
 		else:

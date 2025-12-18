@@ -6,8 +6,8 @@ extends Node3D
 
 #region WEAPON STATS
 const WEAPON_NAME = "AK-47"
-const DAMAGE = 32.0  # High damage
-const FIRE_RATE = 0.1  # Moderate fire rate
+const DAMAGE = 27.0  # High damage
+const FIRE_RATE = 0.12  # Moderate fire rate
 const MAX_AMMO = 30
 const RELOAD_TIME = 2.0
 const SHOOT_RANGE = 1000.0
@@ -18,7 +18,7 @@ const FIRE_MODE = "FULL_AUTO"  # "FULL_AUTO" or "SEMI_AUTO"
 const ADS_FOV = 60.0  # Field of view when aiming
 const HIP_POSITION = Vector3(0.3, -0.2, -0.4)  # Default weapon position
 const ADS_POSITION = Vector3(0, -0.15, -0.3)  # Position when aiming
-const ADS_TRANSITION_SPEED = 15.0  # How fast to transition to/from ADS
+const ADS_TRANSITION_SPEED = 20.0  # How fast to transition to/from ADS
 #endregion
 
 #region MOVEMENT ANIMATION CONSTANTS
@@ -36,7 +36,7 @@ const ANIM_TRANSITION_SPEED = 12.0  # Speed of weapon position/rotation transiti
 
 #region RECOIL CONSTANTS
 # Smooth camera recoil system - AK-47: classic high recoil
-const RECOIL_VERTICAL = 0.2  # Strong upward kick
+const RECOIL_VERTICAL = 0.1  # Strong upward kick
 const RECOIL_HORIZONTAL_MIN = -0.03  # Significant horizontal variation
 const RECOIL_HORIZONTAL_MAX = 0.03
 const RECOIL_SMOOTHING = 20.0  # Standard smoothing

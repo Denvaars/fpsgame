@@ -6,9 +6,9 @@ extends Node3D
 
 #region WEAPON STATS
 const WEAPON_NAME = "FN SCAR"
-const DAMAGE = 34.0  # High damage
-const FIRE_RATE = 0.095  # Moderate fire rate
-const MAX_AMMO = 30
+const DAMAGE = 10.0  # High damage
+const FIRE_RATE = 0.045  # Moderate fire rate
+const MAX_AMMO = 60
 const RELOAD_TIME = 2.1
 const SHOOT_RANGE = 1100.0  # Longer range
 const FIRE_MODE = "FULL_AUTO"  # "FULL_AUTO" or "SEMI_AUTO"
@@ -36,9 +36,9 @@ const ANIM_TRANSITION_SPEED = 12.0  # Speed of weapon position/rotation transiti
 
 #region RECOIL CONSTANTS
 # Smooth camera recoil system - FN SCAR: moderate recoil, powerful
-const RECOIL_VERTICAL = 0.18  # Moderate-high upward kick
-const RECOIL_HORIZONTAL_MIN = -0.025  # Moderate horizontal variation
-const RECOIL_HORIZONTAL_MAX = 0.025
+const RECOIL_VERTICAL = 0.02  # Moderate-high upward kick
+const RECOIL_HORIZONTAL_MIN = -0.005  # Moderate horizontal variation
+const RECOIL_HORIZONTAL_MAX = 0.005
 const RECOIL_SMOOTHING = 21.0  # Standard smoothing
 const RECOIL_RECOVERY_SPEED = 3.5  # Moderate recovery
 const RECOVERY_DELAY = 0.2  # Delay before recovery starts after last shot

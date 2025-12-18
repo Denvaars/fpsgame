@@ -1,4 +1,4 @@
-[gd_scene load_steps=4 format=3 uid="uid://dl0ngujjqujlq"]
+[gd_scene load_steps=6 format=3 uid="uid://dl0ngujjqujlq"]
 
 [ext_resource type="Script" uid="uid://tn64sd0p68wx" path="res://target.gd" id="1"]
 
@@ -7,6 +7,15 @@ height = 0.1
 
 [sub_resource type="CylinderShape3D" id="CylinderShape3D_target"]
 height = 0.1
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_headshot"]
+top_radius = 0.3
+bottom_radius = 0.3
+height = 0.11
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_headshot"]
+height = 0.11
+radius = 0.3
 
 [node name="Target" type="StaticBody3D"]
 script = ExtResource("1")
@@ -18,3 +27,13 @@ mesh = SubResource("CylinderMesh_target")
 [node name="CollisionShape3D" type="CollisionShape3D" parent="."]
 transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0)
 shape = SubResource("CylinderShape3D_target")
+
+[node name="HeadshotArea" type="Area3D" parent="."]
+
+[node name="HeadshotMesh" type="MeshInstance3D" parent="HeadshotArea"]
+transform = Transform3D(0.5, 0, 0, 0, -4.371139e-08, -0.5, 0, 1, -2.1855694e-08, 0, 0, 0)
+mesh = SubResource("CylinderMesh_headshot")
+
+[node name="HeadshotCollision" type="CollisionShape3D" parent="HeadshotArea"]
+transform = Transform3D(1, 0, 0, 0, -4.371139e-08, -1, 0, 1, -4.371139e-08, 0, 0, 0)
+shape = SubResource("CylinderShape3D_headshot")

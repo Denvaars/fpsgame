@@ -6,9 +6,9 @@ extends Node3D
 
 #region WEAPON STATS
 const WEAPON_NAME = "SMG"
-const DAMAGE = 22.0  # Lower damage
-const FIRE_RATE = 0.06  # Very fast fire rate
-const MAX_AMMO = 30
+const DAMAGE = 19.0  # Lower damage
+const FIRE_RATE = 0.09  # Very fast fire rate
+const MAX_AMMO = 25
 const RELOAD_TIME = 1.6  # Fast reload
 const SHOOT_RANGE = 800.0  # Moderate range
 const FIRE_MODE = "FULL_AUTO"  # "FULL_AUTO" or "SEMI_AUTO"
@@ -36,7 +36,7 @@ const ANIM_TRANSITION_SPEED = 12.0  # Speed of weapon position/rotation transiti
 
 #region RECOIL CONSTANTS
 # Smooth camera recoil system - SMG: low per-shot recoil but rapid fire
-const RECOIL_VERTICAL = 0.09  # Very low upward kick per shot
+const RECOIL_VERTICAL = 0.05  # Very low upward kick per shot
 const RECOIL_HORIZONTAL_MIN = -0.025  # Moderate horizontal variation
 const RECOIL_HORIZONTAL_MAX = 0.025
 const RECOIL_SMOOTHING = 24.0  # Very snappy
@@ -321,17 +321,21 @@ func _show_muzzle_flash():
 
 func _fire_bullet():
 	"""Fire a raycast bullet with spread calculation"""
-	# Calculate total spread (shooting spread + movement spread)
-	var total_spread = current_spread
+	# No spread when aiming down sights
+	var total_spread = 0.0
 
-	# Add movement-based spread
-	var player_node = camera.get_parent()
-	if player_node:
-		var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
-		total_spread += horizontal_velocity * MOVE_SPREAD_STRENGTH
+	if not is_aiming:
+		# Calculate total spread (shooting spread + movement spread)
+		total_spread = current_spread
 
-	# Cap at maximum spread
-	total_spread = min(total_spread, MAX_SPREAD)
+		# Add movement-based spread
+		var player_node = camera.get_parent()
+		if player_node:
+			var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
+			total_spread += horizontal_velocity * MOVE_SPREAD_STRENGTH
+
+		# Cap at maximum spread
+		total_spread = min(total_spread, MAX_SPREAD)
 
 	# Apply random spread offset
 	var spread_x = randf_range(-total_spread, total_spread)

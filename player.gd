@@ -89,7 +89,7 @@ const STIM_ACTIVATION_TIME = 0.1  # Time to activate stim
 const STIM_DURATION = 3.0  # How long stim lasts
 const STIM_SPEED_MULTIPLIER = 1.35  # 35% speed increase
 const STIM_SLIDE_FRICTION_MULTIPLIER = 0.5  # Half friction = longer slides
-const STIM_HEAL_RATE = 20.0  # Health healed per second while stimmed
+const STIM_HEAL_RATE = 75.0  # Health healed per second while stimmed
 const STIM_COOLDOWN = 10.0  # Cooldown after use
 
 # Phase - Invulnerability and speed (Wraith-style)
@@ -103,10 +103,35 @@ const PHASE_TRANSPARENCY = 0.3  # How transparent (0.0 = invisible, 1.0 = opaque
 
 #region HEALTH CONSTANTS
 const MAX_HEALTH = 100.0
-const MAX_SHIELD = 100.0
-const SHIELD_REGEN_DELAY = 3.0  # Time after taking damage before shield starts regenerating
-const SHIELD_REGEN_RATE = 20.0  # Shield points per second
+const HEALTH_REGEN_DELAY = 3.0  # Time after taking damage before health starts regenerating
+const HEALTH_REGEN_RATE = 75.0  # Health points per second
 const DEATH_HEIGHT = -50.0  # Y position below which player dies
+
+# Shield plate system
+const SHIELD_PLATE_SIZE = 25.0  # Health per plate
+const PLATE_HEAL_TIME = 0.5  # Time to heal one plate in seconds
+const PLATE_HEAL_DELAY = 0.75  # Delay between finishing one plate and starting the next
+#endregion
+
+#region ARMOR VEST TYPES
+enum ArmorVest {
+	LIGHT,      # 3 plates (75 shield), 1.15x speed
+	STANDARD,   # 4 plates (100 shield), 1.0x speed
+	HEAVY       # 5 plates (125 shield), 0.85x speed
+}
+
+# Armor vest properties
+const ARMOR_VEST_PLATES = {
+	ArmorVest.LIGHT: 3,
+	ArmorVest.STANDARD: 4,
+	ArmorVest.HEAVY: 5
+}
+
+const ARMOR_VEST_SPEED_MULT = {
+	ArmorVest.LIGHT: 1.15,
+	ArmorVest.STANDARD: 1.0,
+	ArmorVest.HEAVY: 0.85
+}
 #endregion
 
 #region ENUMS
@@ -162,6 +187,11 @@ const HITMARKER_OFFSET = 8.0  # Distance from center
 var hitmarker_sound: AudioStreamPlayer = null
 var shield_break_sound: AudioStreamPlayer = null
 var kill_sound: AudioStreamPlayer = null
+var headshot_sound: AudioStreamPlayer = null
+
+# Low health vignette effect
+var low_health_vignette: ColorRect = null
+const LOW_HEALTH_THRESHOLD = 50.0  # Health level when vignette starts appearing
 #endregion
 
 #region STATE VARIABLES
@@ -224,7 +254,13 @@ var weapon_table_open = false  # Track if weapon table menu is open
 
 #region HEALTH SYSTEM VARIABLES
 var current_health = MAX_HEALTH
-var current_shield = MAX_SHIELD
+var current_shield = 0.0  # Start with no shield
+var max_shield = 100.0  # Max shield (determined by armor vest)
+var current_armor_vest = ArmorVest.STANDARD  # Default armor vest
+var is_healing_plate = false  # Currently healing plates (continuous until interrupted)
+var plate_heal_timer = 0.0  # Progress on current plate heal
+var is_between_plates = false  # In delay period between plates
+var between_plate_timer = 0.0  # Progress on delay between plates
 var time_since_damage = 0.0  # Time since last damage taken
 var is_dead = false  # Is player currently dead
 var respawn_timer = 0.0  # Time until respawn
@@ -289,6 +325,7 @@ func _ready():
 	# Load abilities from loadout (only for local player)
 	if is_local_player:
 		_load_abilities_from_loadout()
+		_apply_armor_vest_settings()
 
 	# Hide ability selection menu (now using loadout system)
 	ability_menu.visible = false
@@ -299,6 +336,7 @@ func _ready():
 	if is_local_player:
 		_create_hitmarker()
 		_create_hitmarker_audio()
+		_create_low_health_vignette()
 
 	# Initialize health UI
 	_update_health_ui()
@@ -320,7 +358,15 @@ func _initialize_weapons():
 
 	# Create weapons for each slot based on loadout
 	for slot in range(1, 4):
-		var weapon_name = loadout.weapons.get("slot_%d" % slot, "Pistol")
+		var weapon_data = loadout.weapons.get("slot_%d" % slot, "Pistol")
+		var weapon_name = ""
+
+		# Handle both old format (String) and new format (Dictionary)
+		if typeof(weapon_data) == TYPE_DICTIONARY:
+			weapon_name = weapon_data.get("base_weapon", "Pistol")
+		else:
+			weapon_name = weapon_data
+
 		_create_weapon_for_slot(slot - 1, weapon_name)
 
 func _scan_existing_weapons():
@@ -340,10 +386,45 @@ func _scan_existing_weapons():
 
 func _create_weapon_for_slot(slot: int, weapon_name: String):
 	"""Create a weapon instance for a specific slot"""
+	print("=== _create_weapon_for_slot called ===")
+	print("  Slot: ", slot, " (player index)")
+	print("  Weapon name: ", weapon_name)
+
+	# Try to get weapon config with attachments from LoadoutManager
+	# Note: player uses 0-indexed slots, LoadoutManager uses 1-indexed
+	var weapon_config = LoadoutManager.get_weapon_config_for_slot(slot + 1)
+	print("  Config retrieved: ", weapon_config != null)
+
+	if weapon_config != null:
+		# NEW SYSTEM: Use BaseWeapon with attachments
+		print("  ✓ Using NEW BaseWeapon system for: ", weapon_name)
+		var base_weapon_scene = load("res://base_weapon.tscn")
+
+		if base_weapon_scene == null:
+			print("  ✗ ERROR: Could not load base_weapon.tscn - falling back to legacy weapon")
+			# Fall back to legacy system
+			weapon_config = null
+		else:
+			print("  ✓ Loaded base_weapon.tscn")
+			var base_weapon = base_weapon_scene.instantiate()
+			print("  ✓ Instantiated BaseWeapon")
+			base_weapon.initialize(weapon_config)
+			print("  ✓ Initialized weapon config")
+			camera.add_child(base_weapon)
+			print("  ✓ Added to camera")
+			weapons[slot] = base_weapon
+			base_weapon.visible = false
+			print("  ✓ Weapon ready in slot ", slot, " with ", weapon_config.equipped_attachments.size(), " attachments")
+			return
+
+	# LEGACY: Use old weapon scripts (backward compatible)
+	print("  → Using LEGACY weapon system for: ", weapon_name)
 	var weapon_scene_path = _get_weapon_scene_path(weapon_name)
+	print("  Legacy scene path: ", weapon_scene_path)
 
 	if weapon_scene_path.is_empty():
-		print("Warning: No scene found for weapon: ", weapon_name)
+		print("  ✗ Warning: No scene found for weapon: ", weapon_name)
+		print("  Weapon will not be loaded!")
 		return
 
 	# Check if weapon already exists in camera
@@ -364,6 +445,7 @@ func _create_weapon_for_slot(slot: int, weapon_name: String):
 func _get_weapon_scene_path(weapon_name: String) -> String:
 	"""Get the scene file path for a weapon"""
 	match weapon_name:
+		"Test AR-15": return ""  # Uses BaseWeapon with modular attachments
 		"AR-15": return "res://ar15.tscn"
 		"AK-47": return "res://ak47.tscn"
 		"M4A1": return "res://m4a1.tscn"
@@ -482,6 +564,10 @@ func _input(event):
 
 	# Weapon management
 	if event.is_action_pressed("drop_weapon"): drop_current_weapon()
+
+	# Plate healing (V key)
+	if event.is_action_pressed("heal_plate"):
+		_start_plate_heal()
 	if event.is_action_pressed("pickup_weapon"): pickup_nearest_weapon()
 
 	# UI toggles
@@ -493,7 +579,7 @@ func _input(event):
 
 	# Debug: Test damage system (K key)
 	if event is InputEventKey and event.pressed and event.keycode == KEY_K:
-		take_damage(25.0)  # Test with 25 damage
+		take_damage(10.0)  # Test with 25 damage
 
 ##############################################################################
 # PHYSICS & MOVEMENT STATE MACHINE
@@ -584,10 +670,14 @@ func _update_timers(delta):
 	if movement_state == MovementState.DASHING:
 		dash_timer += delta
 
-	# Update damage timer and regenerate shield
+	# Update damage timer and regenerate health
 	time_since_damage += delta
-	if time_since_damage >= SHIELD_REGEN_DELAY and current_shield < MAX_SHIELD:
-		recharge_shield(SHIELD_REGEN_RATE * delta)
+	if time_since_damage >= HEALTH_REGEN_DELAY and current_health < MAX_HEALTH:
+		regenerate_health(HEALTH_REGEN_RATE * delta)
+
+	# Update plate healing
+	if is_healing_plate:
+		_update_plate_heal(delta)
 
 func _apply_gravity(delta):
 	"""Apply gravity when not on ground, with fall multiplier"""
@@ -810,12 +900,12 @@ func _handle_sprint_and_stamina(delta):
 			if current_weapon.get("is_reloading") != null:
 				is_reloading = current_weapon.is_reloading
 
-		# Tactical sprint requires stamina and not reloading
-		if stamina >= MIN_SPRINT_STAMINA and can_tactical_sprint and not is_reloading:
+		# Tactical sprint requires stamina, not reloading, and not healing plates
+		if stamina >= MIN_SPRINT_STAMINA and can_tactical_sprint and not is_reloading and not is_healing_plate:
 			is_tactical_sprinting = true
 		else:
 			is_tactical_sprinting = false
-			if not is_reloading:
+			if not is_reloading and not is_healing_plate:
 				can_tactical_sprint = false
 	else:
 		is_sprinting = false
@@ -924,19 +1014,42 @@ func _process_movement(delta):
 
 func _get_movement_speed() -> float:
 	"""Get current movement speed based on state"""
+	var base_speed = 0.0
+
 	match movement_state:
 		MovementState.PRONE:
-			return PRONE_SPEED
+			base_speed = PRONE_SPEED
 		MovementState.CROUCHING:
-			return CROUCH_SPEED
+			base_speed = CROUCH_SPEED
 		_:
 			# GROUNDED or AIRBORNE
 			if is_tactical_sprinting:
-				return TACTICAL_SPRINT_SPEED
+				base_speed = TACTICAL_SPRINT_SPEED
 			elif is_sprinting:
-				return SPRINT_SPEED
+				base_speed = SPRINT_SPEED
 			else:
-				return SPEED
+				base_speed = SPEED
+
+	# Apply armor vest movement speed multiplier
+	base_speed *= ARMOR_VEST_SPEED_MULT[current_armor_vest]
+
+	# Apply weapon movement speed multiplier
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		var current_weapon = weapons[current_weapon_index]
+		if current_weapon:
+			var current_stats = current_weapon.get("current_stats")
+			if current_stats:
+				# Check if aiming down sights
+				var is_aiming = current_weapon.get("is_aiming")
+
+				if is_aiming:
+					# Apply ADS movement speed multiplier
+					base_speed *= current_stats.ads_movement_speed_mult
+				else:
+					# Apply normal weapon movement speed multiplier
+					base_speed *= current_stats.movement_speed_mult
+
+	return base_speed
 
 func _update_stance(delta):
 	"""
@@ -1307,6 +1420,9 @@ func _update_weapon_slot_ui(label: Label, slot: int):
 
 func switch_weapon(weapon_index: int):
 	"""Switch to weapon in specified slot"""
+	# Cancel plate healing when switching weapons
+	_cancel_plate_heal()
+
 	# Validate slot
 	if weapon_index < 0 or weapon_index >= weapons.size():
 		return
@@ -1342,6 +1458,13 @@ func drop_current_weapon():
 	if current_weapon.get("current_ammo") != null:
 		ammo = current_weapon.current_ammo
 
+	# Get attachment config for modular weapons
+	var attachments = {}
+	if current_weapon.get("weapon_config") != null:
+		var config = current_weapon.weapon_config
+		if config and config.equipped_attachments:
+			attachments = config.equipped_attachments.duplicate()
+
 	# Create pickup in world
 	var pickup = weapon_pickup_scene.instantiate()
 	get_parent().add_child(pickup)
@@ -1349,7 +1472,7 @@ func drop_current_weapon():
 	# Position in front of camera
 	var look_direction = -camera.global_transform.basis.z
 	pickup.global_position = camera.global_position + look_direction * 2.0
-	pickup.set_weapon_data(weapon_type, ammo)
+	pickup.set_weapon_data(weapon_type, ammo, attachments)
 	pickup.linear_velocity = look_direction * 8.0
 
 	# Remove weapon from inventory
@@ -1376,6 +1499,7 @@ func pickup_nearest_weapon():
 	var pickup_weapon = collider
 	var weapon_type = pickup_weapon.get_weapon_type()
 	var ammo = pickup_weapon.get_ammo()
+	var attachments = pickup_weapon.get_attachment_config() if pickup_weapon.has_method("get_attachment_config") else {}
 
 	# Determine which slot to put it in
 	var slot = _get_slot_for_weapon_type(weapon_type)
@@ -1388,8 +1512,15 @@ func pickup_nearest_weapon():
 		if current_weapon.get("current_ammo") != null:
 			current_ammo = current_weapon.current_ammo
 
+		# Get current weapon's attachments
+		var current_attachments = {}
+		if current_weapon.get("weapon_config") != null:
+			var config = current_weapon.weapon_config
+			if config and config.equipped_attachments:
+				current_attachments = config.equipped_attachments.duplicate()
+
 		# Update pickup with old weapon
-		pickup_weapon.set_weapon_data(current_weapon_type, current_ammo)
+		pickup_weapon.set_weapon_data(current_weapon_type, current_ammo, current_attachments)
 
 		# Remove old weapon
 		current_weapon.queue_free()
@@ -1401,7 +1532,7 @@ func pickup_nearest_weapon():
 			nearby_weapons.erase(pickup_weapon)
 
 	# Create new weapon in slot
-	_create_weapon_in_slot(slot, weapon_type, ammo)
+	_create_weapon_in_slot(slot, weapon_type, ammo, attachments)
 
 	# Switch to picked up weapon
 	switch_weapon(slot)
@@ -1421,6 +1552,13 @@ func drop_weapon_in_slot(slot: int):
 	if weapon.get("current_ammo") != null:
 		ammo = weapon.current_ammo
 
+	# Get attachment config for modular weapons
+	var attachments = {}
+	if weapon.get("weapon_config") != null:
+		var config = weapon.weapon_config
+		if config and config.equipped_attachments:
+			attachments = config.equipped_attachments.duplicate()
+
 	# Create pickup
 	var pickup = weapon_pickup_scene.instantiate()
 	get_parent().add_child(pickup)
@@ -1428,7 +1566,7 @@ func drop_weapon_in_slot(slot: int):
 	# Position and throw
 	var look_direction = -camera.global_transform.basis.z
 	pickup.global_position = camera.global_position + look_direction * 2.0
-	pickup.set_weapon_data(weapon_type, ammo)
+	pickup.set_weapon_data(weapon_type, ammo, attachments)
 	pickup.linear_velocity = look_direction * 8.0
 
 	# Remove weapon
@@ -1441,7 +1579,8 @@ func drop_weapon_in_slot(slot: int):
 
 func get_weapon_type_from_name(weapon_name: String) -> String:
 	"""Convert weapon node name to weapon type string"""
-	if "AR15" in weapon_name: return "ar15"
+	if "TestAR" in weapon_name: return "test_ar15"
+	elif "AR15" in weapon_name: return "ar15"
 	elif "AK47" in weapon_name: return "ak47"
 	elif "M4A1" in weapon_name: return "m4a1"
 	elif "SCAR" in weapon_name: return "scar"
@@ -1456,19 +1595,23 @@ func get_weapon_type_from_name(weapon_name: String) -> String:
 func _get_slot_for_weapon_type(weapon_type: String) -> int:
 	"""Determine which inventory slot a weapon type should go in"""
 	# Primary weapons go to slot 0 or 1
-	if weapon_type in ["ar15", "ak47", "m4a1", "scar", "g36", "shotgun", "smg", "sniper"]:
+	if weapon_type in ["test_ar15", "ar15", "ak47", "m4a1", "scar", "g36", "shotgun", "smg", "sniper"]:
 		return 0 if weapons[0] == null else 1
 	elif weapon_type == "pistol":
 		return 2
 	return 0
 
-func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
+func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int, attachments: Dictionary = {}):
 	"""Create a weapon instance and add to inventory slot"""
 	var weapon_scene
 	var weapon_name = ""
 
 	# Map weapon type to scene and name
 	match weapon_type:
+		"test_ar15":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Test AR-15"
 		"ar15":
 			weapon_scene = load("res://ar15.tscn")
 			weapon_name = "AR15"
@@ -1504,6 +1647,15 @@ func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int):
 	if weapon_scene:
 		var weapon = weapon_scene.instantiate()
 		weapon.name = weapon_name
+
+		# Initialize BaseWeapon with config if needed
+		if weapon_type == "test_ar15":
+			var config = WeaponDefaults.create_test_ar15_config()
+			# Apply saved attachments if any
+			if not attachments.is_empty():
+				config.equipped_attachments = attachments.duplicate()
+			weapon.initialize(config)
+
 		camera.add_child(weapon)
 		if weapon.get("current_ammo") != null:
 			weapon.current_ammo = ammo
@@ -1602,7 +1754,7 @@ func _get_max_ammo_for_weapon(weapon_type: String) -> int:
 # HEALTH SYSTEM
 ##############################################################################
 
-func take_damage(amount: float):
+func take_damage(amount: float, armor_mult: float = 1.0, health_mult: float = 1.0):
 	"""Apply damage to player - depletes shield first, then health"""
 	if amount <= 0:
 		return
@@ -1611,8 +1763,18 @@ func take_damage(amount: float):
 	if phase_active:
 		return
 
-	# Reset damage timer for shield regeneration
+	print("  [PLAYER] Taking damage:")
+	print("    Base damage: ", amount)
+	print("    Armor mult: ", armor_mult, "x")
+	print("    Health mult: ", health_mult, "x")
+	print("    Shield before: ", current_shield)
+	print("    Health before: ", current_health)
+
+	# Reset damage timer for health regeneration
 	time_since_damage = 0.0
+
+	# Cancel plate healing when damaged
+	_cancel_plate_heal()
 
 	# Interrupt stim healing (but keep other stim effects)
 	if stim_active:
@@ -1634,16 +1796,22 @@ func take_damage(amount: float):
 		if is_local_player:
 			_sync_phase_cancel.rpc()
 
-	# Apply damage to shield first
+	# Apply damage to shield first (with armor multiplier)
 	if current_shield > 0:
-		var shield_damage = min(amount, current_shield)
+		var shield_damage = min(amount, current_shield) * armor_mult
 		current_shield -= shield_damage
-		amount -= shield_damage
+		amount -= (shield_damage / armor_mult)  # Subtract the pre-multiplied amount
+		print("    Shield damage dealt: ", shield_damage)
 
-	# Apply remaining damage to health
+	# Apply remaining damage to health (with health multiplier)
 	if amount > 0:
-		current_health -= amount
-		current_health = max(0, current_health)
+		var health_damage = amount * health_mult
+		current_health -= health_damage
+		print("    Health damage dealt: ", health_damage)
+
+	print("    Shield after: ", current_shield)
+	print("    Health after: ", current_health)
+	current_health = max(0, current_health)
 
 	# Update UI
 	_update_health_ui()
@@ -1657,9 +1825,14 @@ func heal(amount: float):
 	current_health = min(current_health + amount, MAX_HEALTH)
 	_update_health_ui()
 
+func regenerate_health(amount: float):
+	"""Regenerate health over time"""
+	current_health = min(current_health + amount, MAX_HEALTH)
+	_update_health_ui()
+
 func recharge_shield(amount: float):
-	"""Recharge shield"""
-	current_shield = min(current_shield + amount, MAX_SHIELD)
+	"""Recharge shield (for abilities/pickups)"""
+	current_shield = min(current_shield + amount, max_shield)
 	_update_health_ui()
 
 func _update_health_ui():
@@ -1667,7 +1840,121 @@ func _update_health_ui():
 	if health_bar:
 		health_bar.value = (current_health / MAX_HEALTH) * 100.0
 	if shield_bar:
-		shield_bar.value = (current_shield / MAX_SHIELD) * 100.0
+		shield_bar.value = (current_shield / max_shield) * 100.0
+
+	# Update low health vignette opacity
+	if low_health_vignette and is_local_player:
+		var opacity = 0.0
+		if current_health < LOW_HEALTH_THRESHOLD:
+			# Scale opacity from 0.0 (at 50 health) to 0.6 (at 0 health)
+			# Inverted: lower health = higher opacity
+			var health_ratio = current_health / LOW_HEALTH_THRESHOLD
+			opacity = (1.0 - health_ratio) * 0.6  # Max opacity of 60%
+
+		# Update shader parameter
+		if low_health_vignette.material:
+			low_health_vignette.material.set_shader_parameter("opacity", opacity)
+
+##############################################################################
+# PLATE HEALING SYSTEM
+##############################################################################
+
+func _start_plate_heal():
+	"""Start continuous plate healing (heals until max or interrupted)"""
+	# Can't heal if already at max shield
+	if current_shield >= max_shield:
+		print("[PLATE HEAL] Already at max shield")
+		return
+
+	# If already healing, ignore (can't restart)
+	if is_healing_plate:
+		print("[PLATE HEAL] Already healing")
+		return
+
+	# Start continuous healing
+	is_healing_plate = true
+	is_between_plates = false
+	plate_heal_timer = 0.0
+	between_plate_timer = 0.0
+	print("[PLATE HEAL] Started continuous healing (", current_shield, " → ", max_shield, ")")
+
+func _update_plate_heal(delta):
+	"""Update plate healing progress (continuous with delays between plates)"""
+	if is_between_plates:
+		# In delay period between plates
+		between_plate_timer += delta
+		if between_plate_timer >= PLATE_HEAL_DELAY:
+			# Delay finished - start next plate
+			is_between_plates = false
+			plate_heal_timer = 0.0
+			print("[PLATE HEAL] Starting next plate (", current_shield, " → ", _get_next_plate_threshold(), ")")
+	else:
+		# Currently healing a plate
+		plate_heal_timer += delta
+		if plate_heal_timer >= PLATE_HEAL_TIME:
+			# Current plate complete
+			_complete_plate_heal()
+
+func _complete_plate_heal():
+	"""Complete current plate and check if more healing needed"""
+	var next_threshold = _get_next_plate_threshold()
+	current_shield = next_threshold
+	_update_health_ui()
+	print("[PLATE HEAL] Plate complete! Shield now: ", current_shield)
+
+	# Check if at max shield
+	if current_shield >= max_shield:
+		# Fully healed - stop
+		is_healing_plate = false
+		is_between_plates = false
+		plate_heal_timer = 0.0
+		between_plate_timer = 0.0
+		print("[PLATE HEAL] Fully healed!")
+	else:
+		# More plates to heal - enter delay period
+		is_between_plates = true
+		between_plate_timer = 0.0
+		print("[PLATE HEAL] Entering delay before next plate...")
+
+func _get_next_plate_threshold() -> float:
+	"""Get the next plate threshold (multiples of 25)"""
+	var current_plate = int(current_shield / SHIELD_PLATE_SIZE)
+	var next_plate = current_plate + 1
+	var next_threshold = next_plate * SHIELD_PLATE_SIZE
+	return min(next_threshold, max_shield)
+
+func _cancel_plate_heal():
+	"""Cancel plate healing (when taking damage, aiming, shooting, or swapping weapons)"""
+	if is_healing_plate or is_between_plates:
+		is_healing_plate = false
+		is_between_plates = false
+		plate_heal_timer = 0.0
+		between_plate_timer = 0.0
+		print("[PLATE HEAL] Cancelled")
+
+func _apply_armor_vest_settings():
+	"""Apply armor vest settings from loadout"""
+	# Get armor vest from LoadoutManager (default to STANDARD if not set)
+	var armor_vest_name = LoadoutManager.current_loadout.get("armor_vest", "standard")
+
+	# Convert string to enum
+	match armor_vest_name:
+		"light":
+			current_armor_vest = ArmorVest.LIGHT
+		"heavy":
+			current_armor_vest = ArmorVest.HEAVY
+		_:
+			current_armor_vest = ArmorVest.STANDARD
+
+	# Set max shield based on vest
+	var num_plates = ARMOR_VEST_PLATES[current_armor_vest]
+	max_shield = num_plates * SHIELD_PLATE_SIZE
+
+	# Update plate separators if shield bar exists
+	if is_local_player and shield_bar:
+		_add_plate_separators()
+
+	print("[ARMOR VEST] Applied ", armor_vest_name, " vest: ", num_plates, " plates (", max_shield, " max shield)")
 
 func _style_health_bars():
 	"""Apply visual styling to health and shield bars"""
@@ -1680,6 +1967,38 @@ func _style_health_bars():
 	var shield_style = StyleBoxFlat.new()
 	shield_style.bg_color = Color(0.2, 0.6, 1.0)  # Cyan blue
 	shield_bar.add_theme_stylebox_override("fill", shield_style)
+
+	# Add plate separators to shield bar
+	_add_plate_separators()
+
+func _add_plate_separators():
+	"""Add visual separators between shield plates"""
+	# Clear existing separators if any
+	for child in shield_bar.get_children():
+		if child.name.begins_with("PlateSeparator"):
+			child.queue_free()
+
+	# Calculate number of separators needed (num_plates - 1)
+	var num_plates = ARMOR_VEST_PLATES[current_armor_vest]
+	var num_separators = num_plates - 1
+
+	# Create separator lines
+	for i in range(num_separators):
+		var separator = ColorRect.new()
+		separator.name = "PlateSeparator" + str(i)
+		separator.color = Color(0.1, 0.1, 0.1, 0.8)  # Dark separator
+		separator.mouse_filter = Control.MOUSE_FILTER_IGNORE  # Don't block mouse events
+
+		# Position separator at plate boundaries (25%, 50%, 75% for 4 plates)
+		var plate_percentage = (i + 1.0) / num_plates
+		separator.anchor_left = plate_percentage
+		separator.anchor_right = plate_percentage
+		separator.anchor_top = 0.0
+		separator.anchor_bottom = 1.0
+		separator.offset_left = -1  # 2 pixel wide line (centered)
+		separator.offset_right = 1
+
+		shield_bar.add_child(separator)
 
 func _create_hitmarker():
 	"""Create the hitmarker UI element - 4 diagonal lines forming an X"""
@@ -1733,6 +2052,56 @@ func _create_hitmarker_audio():
 	kill_sound.stream = load("res://sounds/kill.wav")
 	kill_sound.bus = "Master"
 	add_child(kill_sound)
+
+	# Headshot sound
+	headshot_sound = AudioStreamPlayer.new()
+	headshot_sound.stream = load("res://sounds/headshot.wav")
+	headshot_sound.bus = "Master"
+	add_child(headshot_sound)
+
+func _create_low_health_vignette():
+	"""Create red vignette overlay for low health warning"""
+	var ui = $Camera3D/UI
+
+	# Create full-screen ColorRect for vignette
+	low_health_vignette = ColorRect.new()
+	low_health_vignette.name = "LowHealthVignette"
+	low_health_vignette.color = Color(1.0, 0.0, 0.0, 0.0)  # Red, start invisible
+	low_health_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE  # Don't block mouse
+
+	# Make it cover the full screen
+	low_health_vignette.anchor_left = 0.0
+	low_health_vignette.anchor_right = 1.0
+	low_health_vignette.anchor_top = 0.0
+	low_health_vignette.anchor_bottom = 1.0
+
+	# Create radial gradient shader for vignette effect
+	var shader = Shader.new()
+	shader.code = """
+shader_type canvas_item;
+
+uniform float opacity : hint_range(0.0, 1.0) = 0.5;
+
+void fragment() {
+	vec2 uv = UV - 0.5;  // Center coordinates
+	float dist = length(uv);  // Distance from center
+
+	// Vignette falloff (stronger at edges)
+	float vignette = smoothstep(0.2, 0.8, dist);
+
+	// Red color with vignette alpha
+	COLOR = vec4(1.0, 0.0, 0.0, vignette * opacity);
+}
+"""
+
+	var shader_material = ShaderMaterial.new()
+	shader_material.shader = shader
+	shader_material.set_shader_parameter("opacity", 0.0)
+
+	low_health_vignette.material = shader_material
+
+	ui.add_child(low_health_vignette)
+	print("Created low health vignette overlay")
 
 func show_hitmarker(hit_type: String):
 	"""Show hitmarker with color based on damage type"""
@@ -1825,7 +2194,7 @@ func _respawn():
 	"""Respawn the player at a spawn point"""
 	# Reset health and shield
 	current_health = MAX_HEALTH
-	current_shield = MAX_SHIELD
+	current_shield = max_shield
 	is_dead = false
 	respawn_timer = 0.0
 
@@ -1923,15 +2292,15 @@ func _sync_respawn(spawn_position: Vector3):
 		weapons[network_weapon_index].visible = true
 
 @rpc("any_peer", "call_local", "reliable")
-func receive_damage(damage: float):
+func receive_damage(damage: float, armor_mult: float = 1.0, health_mult: float = 1.0):
 	"""Receive damage from another player via RPC"""
 	# Only apply damage on the local player (the victim)
 	if is_local_player:
-		take_damage(damage)
-		print("Received ", damage, " damage from another player")
+		take_damage(damage, armor_mult, health_mult)
+		print("Received ", damage, " damage from another player (armor: ", armor_mult, "x, health: ", health_mult, "x)")
 
 @rpc("any_peer", "call_local", "reliable")
-func receive_damage_with_feedback(damage: float, shooter_id: int):
+func receive_damage_with_feedback(damage: float, shooter_id: int, armor_mult: float = 1.0, health_mult: float = 1.0, is_headshot: bool = false):
 	"""Receive damage and send feedback for accurate hitmarkers"""
 	# Only process on the victim's client
 	if not is_local_player:
@@ -1943,7 +2312,7 @@ func receive_damage_with_feedback(damage: float, shooter_id: int):
 	var total_before = shield_before + health_before
 
 	# Apply damage
-	take_damage(damage)
+	take_damage(damage, armor_mult, health_mult)
 
 	# Determine hit type based on what actually happened
 	var hit_type = "health"
@@ -1958,36 +2327,39 @@ func receive_damage_with_feedback(damage: float, shooter_id: int):
 		hit_type = "health"  # Hit health directly
 
 	# Send feedback back to server
-	_send_damage_feedback.rpc_id(1, shooter_id, hit_type)
+	_send_damage_feedback.rpc_id(1, shooter_id, hit_type, is_headshot)
 
 @rpc("any_peer", "call_local", "reliable")
-func _send_damage_feedback(shooter_id: int, hit_type: String):
+func _send_damage_feedback(shooter_id: int, hit_type: String, is_headshot: bool = false):
 	"""Victim sends damage feedback to server, server forwards to shooter"""
 	# Only process on server
 	if not multiplayer.is_server():
 		return
 
-	print("Server received damage feedback: '", hit_type, "' for shooter ", shooter_id)
+	print("Server received damage feedback: '", hit_type, "' for shooter ", shooter_id, " (headshot: ", is_headshot, ")")
 
 	# Find the shooter's player instance by their network authority
 	var players = get_tree().get_nodes_in_group("players")
 	for player in players:
 		if player.get_multiplayer_authority() == shooter_id:
 			# Found the shooter's player instance - send hitmarker to them
-			player._receive_hit_confirmation.rpc_id(shooter_id, hit_type)
+			player._receive_hit_confirmation.rpc_id(shooter_id, hit_type, is_headshot)
 			print("Sent hitmarker to shooter's player instance: ", player.name)
 			return
 
 	print("ERROR: Could not find shooter's player instance for peer ", shooter_id)
 
 @rpc("any_peer", "call_local", "reliable")
-func request_hit_validation(target_path: NodePath, damage: float, shooter_id: int):
+func request_hit_validation(target_path: NodePath, damage: float, shooter_id: int, armor_mult: float = 1.0, health_mult: float = 1.0, is_headshot: bool = false):
 	"""Client requests server to validate and apply damage"""
 	print("=== HIT VALIDATION REQUEST ===")
 	print("  Server? ", multiplayer.is_server())
 	print("  Target path: ", target_path)
 	print("  Damage: ", damage)
 	print("  Shooter ID: ", shooter_id)
+	print("  Armor mult: ", armor_mult, "x")
+	print("  Health mult: ", health_mult, "x")
+	print("  Headshot: ", is_headshot)
 
 	# Only process on server
 	if not multiplayer.is_server():
@@ -2020,16 +2392,22 @@ func request_hit_validation(target_path: NodePath, damage: float, shooter_id: in
 	if is_player:
 		# For players: send damage with feedback request
 		# Victim will calculate accurate hitmarker and send it back
-		target.receive_damage_with_feedback.rpc(damage, shooter_id)
+		target.receive_damage_with_feedback.rpc(damage, shooter_id, armor_mult, health_mult, is_headshot)
 		print("Server sent damage to player, waiting for feedback")
 	else:
 		# For targets: calculate hitmarker server-side (targets have synced health)
+		# Apply multipliers for hit type calculation
+		var effective_shield_dmg = min(damage, current_shield) * armor_mult
+		var remaining_dmg = damage - min(damage, current_shield)
+		var effective_health_dmg = remaining_dmg * health_mult
+		var total_effective_dmg = effective_shield_dmg + effective_health_dmg
+
 		var hit_type = "health"  # Default
 		var total_health = current_health + current_shield
 
-		if total_health <= damage:
+		if total_effective_dmg >= total_health:
 			hit_type = "kill"  # Red for kill
-		elif current_shield > 0 and damage >= current_shield:
+		elif current_shield > 0 and effective_shield_dmg >= current_shield:
 			hit_type = "shield_break"  # Shield break sound + blue
 		elif current_shield > 0:
 			hit_type = "shield"  # Regular hit sound + blue
@@ -2037,24 +2415,28 @@ func request_hit_validation(target_path: NodePath, damage: float, shooter_id: in
 			hit_type = "health"  # Regular hit sound + white
 
 		# Apply damage to target via RPC
-		target.receive_damage.rpc(damage)
+		target.receive_damage.rpc(damage, armor_mult, health_mult)
 
 		# Find the shooter's player instance and send hitmarker
 		print("Server sending hitmarker '", hit_type, "' to shooter ", shooter_id)
 		var players = get_tree().get_nodes_in_group("players")
 		for player in players:
 			if player.get_multiplayer_authority() == shooter_id:
-				player._receive_hit_confirmation.rpc_id(shooter_id, hit_type)
+				player._receive_hit_confirmation.rpc_id(shooter_id, hit_type, is_headshot)
 				print("Sent hitmarker to shooter's player instance: ", player.name)
 				return
 
 @rpc("authority", "call_local", "reliable")
-func _receive_hit_confirmation(hit_type: String):
+func _receive_hit_confirmation(hit_type: String, is_headshot: bool = false):
 	"""Receive hit confirmation from server and show hitmarker"""
-	print("Client received hitmarker confirmation: ", hit_type, " (is_local_player: ", is_local_player, ")")
+	print("Client received hitmarker confirmation: ", hit_type, " (is_local_player: ", is_local_player, ", headshot: ", is_headshot, ")")
 	if is_local_player and has_method("show_hitmarker"):
 		print("Showing hitmarker: ", hit_type)
 		show_hitmarker(hit_type)
+		# Play headshot sound if it was a headshot
+		if is_headshot and headshot_sound:
+			headshot_sound.play()
+			print("Playing headshot sound")
 	else:
 		print("Not showing hitmarker - not local player or no show_hitmarker method")
 

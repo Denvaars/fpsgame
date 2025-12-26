@@ -1,9 +1,8 @@
-[gd_scene load_steps=5 format=3 uid="uid://main_menu_001"]
+[gd_scene load_steps=4 format=3 uid="uid://main_menu_001"]
 
 [ext_resource type="Script" path="res://main_menu.gd" id="1_main_menu"]
-[ext_resource type="PackedScene" uid="uid://gunsmith_menu_001" path="res://gunsmith_menu.tscn" id="2_gunsmith"]
 [ext_resource type="PackedScene" uid="uid://multiplayer_panel_001" path="res://multiplayer_panel.tscn" id="3_multiplayer"]
-[ext_resource type="PackedScene" uid="uid://loadout_panel_001" path="res://loadout_panel.tscn" id="4_loadout"]
+[ext_resource type="PackedScene" uid="uid://cnvw7q3y8ijk2" path="res://unified_loadout_menu.tscn" id="4_unified_loadout"]
 
 [node name="MainMenu" type="Control"]
 layout_mode = 3
@@ -29,11 +28,7 @@ layout_mode = 2
 [node name="MultiplayerPanel" parent="TabContainer/Multiplayer" instance=ExtResource("3_multiplayer")]
 layout_mode = 1
 
-[node name="Gunsmith" parent="TabContainer" instance=ExtResource("2_gunsmith")]
-visible = false
-layout_mode = 2
-
-[node name="Loadout" parent="TabContainer" instance=ExtResource("4_loadout")]
+[node name="Loadout" parent="TabContainer" instance=ExtResource("4_unified_loadout")]
 visible = false
 layout_mode = 2
 

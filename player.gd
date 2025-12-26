@@ -14,8 +14,8 @@ extends CharacterBody3D
 #region MOVEMENT CONSTANTS
 # Base movement speeds
 const SPEED = 4.0
-const SPRINT_SPEED = 7.0
-const TACTICAL_SPRINT_SPEED = 8.0
+const SPRINT_SPEED = 6.5
+const TACTICAL_SPRINT_SPEED = 7.5
 const CROUCH_SPEED = 2.5
 const PRONE_SPEED = 1.5
 
@@ -64,7 +64,7 @@ const NORMAL_FOV = 75.0
 const SPRINT_FOV = 85.0
 const TACTICAL_SPRINT_FOV = 100.0
 const FOV_TRANSITION_SPEED = 5.0
-const MOUSE_SENSITIVITY = 0.003
+var mouse_sensitivity = 0.003  # Set from SettingsManager in _ready
 #endregion
 
 #region STAMINA CONSTANTS
@@ -171,6 +171,7 @@ enum TacticalAbility { NONE, STIM, PHASE }
 @onready var crosshair_right = $Camera3D/UI/Crosshair/Right
 @onready var pickup_raycast = $Camera3D/PickupRaycast
 @onready var weapon_table_menu = $Camera3D/UI/WeaponTableMenu
+@onready var pause_menu = $Camera3D/UI/PauseMenu
 
 # Hitmarker (4 diagonal lines forming an X)
 var hitmarker_top_right: ColorRect = null
@@ -250,6 +251,7 @@ var nearby_weapons = []
 var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
 var inventory_open = false
 var weapon_table_open = false  # Track if weapon table menu is open
+var pause_menu_open = false  # Track if pause menu is open
 #endregion
 
 #region HEALTH SYSTEM VARIABLES
@@ -303,6 +305,13 @@ func _ready():
 	if is_local_player:
 		print("Setting up LOCAL player")
 		Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
+
+		# Apply settings from SettingsManager
+		if SettingsManager:
+			camera.fov = SettingsManager.get_setting("fov")
+			mouse_sensitivity = SettingsManager.get_setting("mouse_sensitivity")
+			print("Settings applied: FOV=", camera.fov, ", Mouse Sensitivity=", mouse_sensitivity)
+
 		# Hide own player mesh (first-person view)
 		$PlayerMesh.visible = false
 	else:
@@ -375,14 +384,10 @@ func _scan_existing_weapons():
 	for weapon in weapon_nodes:
 		match weapon.name:
 			"AR15":     weapons[0] = weapon
-			"Shotgun":  weapons[1] = weapon
-			"Pistol":   weapons[2] = weapon
 			"AK47":     weapons[0] = weapon
 			"M4A1":     weapons[0] = weapon
-			"SCAR":     weapons[0] = weapon
-			"G36":      weapons[0] = weapon
-			"SMG":      weapons[1] = weapon
-			"Sniper":   weapons[2] = weapon
+			"Pistol":   weapons[2] = weapon
+			# Note: Modular weapons use BaseWeapon node name, not weapon-specific names
 
 func _create_weapon_for_slot(slot: int, weapon_name: String):
 	"""Create a weapon instance for a specific slot"""
@@ -443,20 +448,12 @@ func _create_weapon_for_slot(slot: int, weapon_name: String):
 			weapon_instance.visible = false
 
 func _get_weapon_scene_path(weapon_name: String) -> String:
-	"""Get the scene file path for a weapon"""
+	"""Get the scene file path for a weapon (legacy weapons only - modular weapons return empty string)"""
 	match weapon_name:
-		"Test AR-15": return ""  # Uses BaseWeapon with modular attachments
-		"AR-15": return "res://ar15.tscn"
-		"AK-47": return "res://ak47.tscn"
-		"M4A1": return "res://m4a1.tscn"
-		"FN SCAR": return "res://scar.tscn"
-		"G36": return "res://g36.tscn"
-		"Shotgun": return "res://shotgun.tscn"
-		"SMG": return "res://smg.tscn"
-		"Sniper Rifle": return "res://sniper.tscn"
+		# All primary weapons are now modular and use BaseWeapon
 		"Pistol": return "res://pistol.tscn"
 		"Knife": return "res://knife.tscn"
-		_: return ""
+		_: return ""  # Modular weapons return empty string
 
 func _load_abilities_from_loadout():
 	"""Load and apply abilities from LoadoutManager"""
@@ -509,20 +506,15 @@ func _connect_signals():
 
 	# Weapon table menu buttons - organized by tabs
 	# Assault Rifles tab
-	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/AR15Button").pressed.connect(_on_weapon_table_select.bind("ar15"))
 	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/AK47Button").pressed.connect(_on_weapon_table_select.bind("ak47"))
 	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/M4A1Button").pressed.connect(_on_weapon_table_select.bind("m4a1"))
-	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/SCARButton").pressed.connect(_on_weapon_table_select.bind("scar"))
-	weapon_table_menu.get_node("VBoxContainer/TabContainer/Assault Rifles/VBoxContainer/G36Button").pressed.connect(_on_weapon_table_select.bind("g36"))
+	# Removed: AR-15, SCAR, G36 (non-modular weapons)
 
-	# SMGs tab
-	weapon_table_menu.get_node("VBoxContainer/TabContainer/SMGs/VBoxContainer/SMGButton").pressed.connect(_on_weapon_table_select.bind("smg"))
+	# SMGs tab - Removed non-modular SMG
 
-	# Shotguns tab
-	weapon_table_menu.get_node("VBoxContainer/TabContainer/Shotguns/VBoxContainer/ShotgunButton").pressed.connect(_on_weapon_table_select.bind("shotgun"))
+	# Shotguns tab - Removed non-modular Shotgun
 
-	# Snipers tab
-	weapon_table_menu.get_node("VBoxContainer/TabContainer/Snipers/VBoxContainer/SniperButton").pressed.connect(_on_weapon_table_select.bind("sniper"))
+	# Snipers tab - Removed non-modular Sniper Rifle
 
 	# Pistols tab
 	weapon_table_menu.get_node("VBoxContainer/TabContainer/Pistols/VBoxContainer/PistolButton").pressed.connect(_on_weapon_table_select.bind("pistol"))
@@ -539,18 +531,24 @@ func _input(event):
 	if not is_local_player:
 		return
 
-	# Mouse look (only when not in inventory or weapon table menu)
-	if event is InputEventMouseMotion and not inventory_open and not weapon_table_open:
-		rotate_y(-event.relative.x * MOUSE_SENSITIVITY)
-		camera.rotate_x(-event.relative.y * MOUSE_SENSITIVITY)
+	# Block gameplay input when paused (except ESC)
+	if pause_menu_open and not event.is_action_pressed("ui_cancel"):
+		return
+
+	# Mouse look (only when not in inventory, weapon table, or pause menu)
+	if event is InputEventMouseMotion and not inventory_open and not weapon_table_open and not pause_menu_open:
+		rotate_y(-event.relative.x * mouse_sensitivity)
+		camera.rotate_x(-event.relative.y * mouse_sensitivity)
 		camera.rotation.x = clamp(camera.rotation.x, -PI/2, PI/2)
 
-	# ESC to close weapon table menu
+	# ESC to open/close pause menu or weapon table menu
 	if event.is_action_pressed("ui_cancel"):
 		if weapon_table_open:
 			_close_weapon_table_menu()
+		elif pause_menu_open:
+			_close_pause_menu()
 		else:
-			Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+			_open_pause_menu()
 
 	# F5 to restart game (for testing)
 	if event is InputEventKey and event.pressed and event.keycode == KEY_F5:
@@ -603,6 +601,9 @@ func _physics_process(delta):
 
 	# Each client processes their own player's movement locally (for responsiveness)
 	if is_local_player:
+		# Don't process movement if pause menu is open
+		if pause_menu_open:
+			return
 		_process_player_movement(delta)
 
 		# Broadcast position to all other clients periodically
@@ -1452,18 +1453,29 @@ func drop_current_weapon():
 
 	var current_weapon = weapons[current_weapon_index]
 
-	# Get weapon data
-	var weapon_type = get_weapon_type_from_name(current_weapon.name)
+	# Get weapon type - prefer weapon_config.weapon_id over node name parsing
+	var weapon_type = "ar15"  # Default fallback
+	if current_weapon.get("weapon_config") != null and current_weapon.weapon_config != null:
+		weapon_type = current_weapon.weapon_config.weapon_id
+	else:
+		weapon_type = get_weapon_type_from_name(current_weapon.name)
+
 	var ammo = 0
 	if current_weapon.get("current_ammo") != null:
 		ammo = current_weapon.current_ammo
 
-	# Get attachment config for modular weapons
+	# Get attachment config and cosmetics for modular weapons
 	var attachments = {}
+	var cosmetics = {}
 	if current_weapon.get("weapon_config") != null:
 		var config = current_weapon.weapon_config
 		if config and config.equipped_attachments:
 			attachments = config.equipped_attachments.duplicate()
+		# Store material IDs
+		if config:
+			cosmetics["primary_material"] = config.primary_material
+			cosmetics["secondary_material"] = config.secondary_material
+			cosmetics["emissive_material"] = config.emissive_material
 
 	# Create pickup in world
 	var pickup = weapon_pickup_scene.instantiate()
@@ -1472,7 +1484,7 @@ func drop_current_weapon():
 	# Position in front of camera
 	var look_direction = -camera.global_transform.basis.z
 	pickup.global_position = camera.global_position + look_direction * 2.0
-	pickup.set_weapon_data(weapon_type, ammo, attachments)
+	pickup.set_weapon_data(weapon_type, ammo, attachments, cosmetics)
 	pickup.linear_velocity = look_direction * 8.0
 
 	# Remove weapon from inventory
@@ -1500,6 +1512,7 @@ func pickup_nearest_weapon():
 	var weapon_type = pickup_weapon.get_weapon_type()
 	var ammo = pickup_weapon.get_ammo()
 	var attachments = pickup_weapon.get_attachment_config() if pickup_weapon.has_method("get_attachment_config") else {}
+	var cosmetics = pickup_weapon.get_cosmetic_config() if pickup_weapon.has_method("get_cosmetic_config") else {}
 
 	# Determine which slot to put it in
 	var slot = _get_slot_for_weapon_type(weapon_type)
@@ -1512,15 +1525,20 @@ func pickup_nearest_weapon():
 		if current_weapon.get("current_ammo") != null:
 			current_ammo = current_weapon.current_ammo
 
-		# Get current weapon's attachments
+		# Get current weapon's attachments and cosmetics
 		var current_attachments = {}
+		var current_cosmetics = {}
 		if current_weapon.get("weapon_config") != null:
 			var config = current_weapon.weapon_config
 			if config and config.equipped_attachments:
 				current_attachments = config.equipped_attachments.duplicate()
+			# Store material colors
+			if config:
+				current_cosmetics["primary_material"] = config.primary_material
+				current_cosmetics["secondary_material"] = config.secondary_material
 
 		# Update pickup with old weapon
-		pickup_weapon.set_weapon_data(current_weapon_type, current_ammo, current_attachments)
+		pickup_weapon.set_weapon_data(current_weapon_type, current_ammo, current_attachments, current_cosmetics)
 
 		# Remove old weapon
 		current_weapon.queue_free()
@@ -1532,7 +1550,7 @@ func pickup_nearest_weapon():
 			nearby_weapons.erase(pickup_weapon)
 
 	# Create new weapon in slot
-	_create_weapon_in_slot(slot, weapon_type, ammo, attachments)
+	_create_weapon_in_slot(slot, weapon_type, ammo, attachments, cosmetics)
 
 	# Switch to picked up weapon
 	switch_weapon(slot)
@@ -1552,12 +1570,17 @@ func drop_weapon_in_slot(slot: int):
 	if weapon.get("current_ammo") != null:
 		ammo = weapon.current_ammo
 
-	# Get attachment config for modular weapons
+	# Get attachment config and cosmetics for modular weapons
 	var attachments = {}
+	var cosmetics = {}
 	if weapon.get("weapon_config") != null:
 		var config = weapon.weapon_config
 		if config and config.equipped_attachments:
 			attachments = config.equipped_attachments.duplicate()
+		# Store material colors
+		if config:
+			cosmetics["primary_material"] = config.primary_material
+			cosmetics["secondary_material"] = config.secondary_material
 
 	# Create pickup
 	var pickup = weapon_pickup_scene.instantiate()
@@ -1566,7 +1589,7 @@ func drop_weapon_in_slot(slot: int):
 	# Position and throw
 	var look_direction = -camera.global_transform.basis.z
 	pickup.global_position = camera.global_position + look_direction * 2.0
-	pickup.set_weapon_data(weapon_type, ammo, attachments)
+	pickup.set_weapon_data(weapon_type, ammo, attachments, cosmetics)
 	pickup.linear_velocity = look_direction * 8.0
 
 	# Remove weapon
@@ -1580,28 +1603,42 @@ func drop_weapon_in_slot(slot: int):
 func get_weapon_type_from_name(weapon_name: String) -> String:
 	"""Convert weapon node name to weapon type string"""
 	if "TestAR" in weapon_name: return "test_ar15"
+	elif "Striker" in weapon_name: return "striker"
+	elif "Heavy Sniper" in weapon_name: return "heavy_sniper"
+	elif "Scorpion" in weapon_name: return "scorpion"
+	elif "Mac" in weapon_name: return "mac"
+	elif "LMG" in weapon_name: return "lmg"
+	elif "QBZ" in weapon_name: return "qbz"
 	elif "AR15" in weapon_name: return "ar15"
 	elif "AK47" in weapon_name: return "ak47"
 	elif "M4A1" in weapon_name: return "m4a1"
-	elif "SCAR" in weapon_name: return "scar"
-	elif "G36" in weapon_name: return "g36"
-	elif "Shotgun" in weapon_name: return "shotgun"
-	elif "SMG" in weapon_name: return "smg"
-	elif "Sniper" in weapon_name: return "sniper"
+	elif "Heavy Sniper" in weapon_name: return "heavy_sniper"  # Check before "Sniper"
+	elif "Pump" in weapon_name: return "pump_shotgun"
+	elif "Rapid Shotgun" in weapon_name: return "rapid_shotgun"
+	elif "Striker" in weapon_name: return "striker"
+	elif "SPR" in weapon_name: return "spr"
+	elif "DMR" in weapon_name: return "dmr"
 	elif "Pistol" in weapon_name: return "pistol"
+	elif "Revolver" in weapon_name: return "revolver"
+	elif "cappa" in weapon_name: return "cappa"
 	elif "Knife" in weapon_name: return "knife"
 	return "ar15"
 
 func _get_slot_for_weapon_type(weapon_type: String) -> int:
 	"""Determine which inventory slot a weapon type should go in"""
-	# Primary weapons go to slot 0 or 1
-	if weapon_type in ["test_ar15", "ar15", "ak47", "m4a1", "scar", "g36", "shotgun", "smg", "sniper"]:
+	# Primary weapons go to slot 0 or 1 (all modular now)
+	if weapon_type in [
+		"test_ar15", "ar15", "ak47", "m4a1", "qbz", "lmg",  # ARs and Support
+		"dmr", "spr", "heavy_sniper",  # Marksman/Sniper
+		"pump_shotgun", "striker", "rapid_shotgun",  # Shotguns
+		"scorpion", "mac"  # SMGs
+		]:
 		return 0 if weapons[0] == null else 1
-	elif weapon_type == "pistol":
+	elif weapon_type in ["pistol", "revolver", "cappa"]:
 		return 2
 	return 0
 
-func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int, attachments: Dictionary = {}):
+func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int, attachments: Dictionary = {}, cosmetics: Dictionary = {}):
 	"""Create a weapon instance and add to inventory slot"""
 	var weapon_scene
 	var weapon_name = ""
@@ -1612,6 +1649,26 @@ func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int, attachmen
 			# Use modular BaseWeapon system
 			weapon_scene = load("res://base_weapon.tscn")
 			weapon_name = "Test AR-15"
+		"heavy_sniper":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Heavy Sniper"
+		"striker":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Striker"
+		"rapid_shotgun":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Rapid Shotgun"
+		"scorpion":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Scorpion"
+		"mac":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Mac"
 		"ar15":
 			weapon_scene = load("res://ar15.tscn")
 			weapon_name = "AR15"
@@ -1619,26 +1676,42 @@ func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int, attachmen
 			weapon_scene = load("res://ak47.tscn")
 			weapon_name = "AK47"
 		"m4a1":
-			weapon_scene = load("res://m4a1.tscn")
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
 			weapon_name = "M4A1"
-		"scar":
-			weapon_scene = load("res://scar.tscn")
-			weapon_name = "SCAR"
-		"g36":
-			weapon_scene = load("res://g36.tscn")
-			weapon_name = "G36"
-		"shotgun":
-			weapon_scene = load("res://shotgun.tscn")
-			weapon_name = "Shotgun"
-		"smg":
-			weapon_scene = load("res://smg.tscn")
-			weapon_name = "SMG"
-		"sniper":
-			weapon_scene = load("res://sniper.tscn")
-			weapon_name = "Sniper"
+		"pump_shotgun":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Pump Shotgun"
+		"spr":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "SPR"
+		"dmr":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "DMR"
+		"qbz":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "QBZ"
+		"lmg":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "LMG"
+		"dmr":
+			# Use modular BaseWeapon system
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "DMR"
 		"pistol":
 			weapon_scene = load("res://pistol.tscn")
 			weapon_name = "Pistol"
+		"revolver":
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "Revolver"
+		"cappa":
+			weapon_scene = load("res://base_weapon.tscn")
+			weapon_name = "cappa"
 		"knife":
 			weapon_scene = load("res://knife.tscn")
 			weapon_name = "Knife"
@@ -1648,12 +1721,24 @@ func _create_weapon_in_slot(slot: int, weapon_type: String, ammo: int, attachmen
 		var weapon = weapon_scene.instantiate()
 		weapon.name = weapon_name
 
-		# Initialize BaseWeapon with config if needed
-		if weapon_type == "test_ar15":
-			var config = WeaponDefaults.create_test_ar15_config()
+		# Initialize BaseWeapon with config if needed (for all modular weapons)
+		# Only include weapons that actually use base_weapon.tscn
+		var modular_weapons = ["test_ar15", "m4a1", "pump_shotgun", "spr", "qbz",
+		"lmg", "dmr", "striker", "scorpion", "mac", "rapid_shotgun", "heavy_sniper",
+		"revolver", "cappa"
+		]
+		if weapon_type in modular_weapons:
+			var config = WeaponDefaults.create_default_config(weapon_name)
 			# Apply saved attachments if any
 			if not attachments.is_empty():
 				config.equipped_attachments = attachments.duplicate()
+			# Apply saved cosmetics (materials)
+			if cosmetics.has("primary_material"):
+				config.primary_material = cosmetics["primary_material"]
+			if cosmetics.has("secondary_material"):
+				config.secondary_material = cosmetics["secondary_material"]
+			if cosmetics.has("emissive_material"):
+				config.emissive_material = cosmetics["emissive_material"]
 			weapon.initialize(config)
 
 		camera.add_child(weapon)
@@ -1716,6 +1801,21 @@ func _close_weapon_table_menu():
 	weapon_table_menu.visible = false
 	Input.set_mouse_mode(Input.MOUSE_MODE_CAPTURED)
 
+func _open_pause_menu():
+	"""Open the pause menu"""
+	if not pause_menu:
+		push_warning("PauseMenu not found! Please add pause_menu.tscn to Camera3D/UI in player.tscn")
+		return
+	pause_menu_open = true
+	pause_menu.open_menu()
+
+func _close_pause_menu():
+	"""Close the pause menu"""
+	if not pause_menu:
+		return
+	pause_menu_open = false
+	pause_menu.close_menu()
+
 func _on_weapon_table_select(weapon_type: String):
 	"""Handle weapon selection from table"""
 	# Determine which slot this weapon goes in
@@ -1737,18 +1837,13 @@ func _on_weapon_table_select(weapon_type: String):
 	_close_weapon_table_menu()
 
 func _get_max_ammo_for_weapon(weapon_type: String) -> int:
-	"""Get the maximum ammo for a weapon type"""
+	"""Get the maximum ammo for a weapon type (legacy function - modular weapons use WeaponStats)"""
 	match weapon_type:
 		"ar15": return 30
 		"ak47": return 30
 		"m4a1": return 30
-		"scar": return 30
-		"g36": return 30
-		"shotgun": return 8
-		"smg": return 30
-		"sniper": return 5
 		"pistol": return 15
-		_: return 30
+		_: return 30  # Default for modular weapons
 
 ##############################################################################
 # HEALTH SYSTEM
@@ -2198,13 +2293,31 @@ func _respawn():
 	is_dead = false
 	respawn_timer = 0.0
 
+	# Reload loadout from LoadoutManager (applies any changes made in pause menu)
+	if is_local_player:
+		# Clear existing weapons
+		for weapon in weapons:
+			if weapon != null:
+				weapon.queue_free()
+		weapons.clear()
+		for i in range(3):
+			weapons.append(null)
+
+		# Reload weapons from loadout
+		_initialize_weapons()
+		current_weapon_index = 0
+		print("Loadout reloaded on respawn")
+
+		# Switch to first weapon to make it visible
+		switch_weapon(0)
+
 	# Re-enable collision and show mesh
 	collision_shape.disabled = false
 	if not is_local_player:
 		$PlayerMesh.visible = true
 
-	# Show current weapon
-	if weapons[current_weapon_index] != null:
+	# Show current weapon for remote players
+	if not is_local_player and weapons[current_weapon_index] != null:
 		weapons[current_weapon_index].visible = true
 
 	# Get spawn points from the level

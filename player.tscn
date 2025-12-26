@@ -1,8 +1,7 @@
-[gd_scene load_steps=10 format=3 uid="uid://c5qywbxnf72gf"]
+[gd_scene load_steps=9 format=3 uid="uid://c5qywbxnf72gf"]
 
 [ext_resource type="Script" uid="uid://8et27umeberh" path="res://player.gd" id="1_player"]
-[ext_resource type="PackedScene" uid="uid://cpkxin4qsby7t" path="res://ar15.tscn" id="2_ar15"]
-[ext_resource type="PackedScene" path="res://shotgun.tscn" id="3_shotgun"]
+[ext_resource type="PackedScene" uid="uid://pause_menu_001" path="res://pause_menu.tscn" id="4_pause_menu"]
 [ext_resource type="PackedScene" path="res://pistol.tscn" id="4_pistol"]
 [ext_resource type="PackedScene" path="res://knife.tscn" id="5_knife"]
 
@@ -415,10 +414,6 @@ metadata/_tab_index = 0
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="AR15Button" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Assault Rifles/VBoxContainer"]
-layout_mode = 2
-text = "AR-15"
-
 [node name="AK47Button" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Assault Rifles/VBoxContainer"]
 layout_mode = 2
 text = "AK-47"
@@ -426,14 +421,6 @@ text = "AK-47"
 [node name="M4A1Button" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Assault Rifles/VBoxContainer"]
 layout_mode = 2
 text = "M4A1"
-
-[node name="SCARButton" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Assault Rifles/VBoxContainer"]
-layout_mode = 2
-text = "FN SCAR"
-
-[node name="G36Button" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Assault Rifles/VBoxContainer"]
-layout_mode = 2
-text = "G36"
 
 [node name="SMGs" type="ScrollContainer" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer"]
 visible = false
@@ -444,10 +431,6 @@ metadata/_tab_index = 1
 layout_mode = 2
 size_flags_horizontal = 3
 
-[node name="SMGButton" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/SMGs/VBoxContainer"]
-layout_mode = 2
-text = "SMG"
-
 [node name="Shotguns" type="ScrollContainer" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer"]
 visible = false
 layout_mode = 2
@@ -456,10 +439,6 @@ metadata/_tab_index = 2
 [node name="VBoxContainer" type="VBoxContainer" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Shotguns"]
 layout_mode = 2
 size_flags_horizontal = 3
-
-[node name="ShotgunButton" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Shotguns/VBoxContainer"]
-layout_mode = 2
-text = "Shotgun"
 
 [node name="LMGs" type="ScrollContainer" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer"]
 visible = false
@@ -487,10 +466,6 @@ metadata/_tab_index = 5
 [node name="VBoxContainer" type="VBoxContainer" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Snipers"]
 layout_mode = 2
 size_flags_horizontal = 3
-
-[node name="SniperButton" type="Button" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer/Snipers/VBoxContainer"]
-layout_mode = 2
-text = "Sniper Rifle"
 
 [node name="Pistols" type="ScrollContainer" parent="Camera3D/UI/WeaponTableMenu/VBoxContainer/TabContainer"]
 visible = false
@@ -521,9 +496,13 @@ layout_mode = 2
 layout_mode = 2
 text = "Close [ESC]"
 
-[node name="AR15" parent="Camera3D" instance=ExtResource("2_ar15")]
-
-[node name="Shotgun" parent="Camera3D" instance=ExtResource("3_shotgun")]
+[node name="PauseMenu" parent="Camera3D/UI" instance=ExtResource("4_pause_menu")]
+visible = false
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
 
 [node name="Pistol" parent="Camera3D" instance=ExtResource("4_pistol")]
 

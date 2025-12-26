@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://b0na1bl436yxs"]
+
+[ext_resource type="Shader" uid="uid://txqakib78hoe" path="res://materials/midas.gdshader" id="1_je8bc"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_je8bc")
+shader_parameter/gold_color = Color(1, 0.85, 0.1, 1)
+shader_parameter/metallic = 1.0
+shader_parameter/roughness = 0.05

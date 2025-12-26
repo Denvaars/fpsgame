@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://2xq7ylc6vpsh"]
+
+[ext_resource type="Shader" uid="uid://qkf402nxqa1s" path="res://materials/arc_pulse.gdshader" id="1_hrj5q"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_hrj5q")
+shader_parameter/energy_color = Color(0.2, 0.6, 1, 1)
+shader_parameter/scroll_speed = 0.25
+shader_parameter/noise_scale = 7.5
+shader_parameter/pulse_speed = 3.0
+shader_parameter/band_threshold = 0.7
+shader_parameter/camo_blend = 0.85
+shader_parameter/energy_glow = 5.0

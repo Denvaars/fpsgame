@@ -21,7 +21,6 @@ attenuation_model = 2
 max_distance = 50.0
 
 [node name="WeaponModel" type="Node3D" parent="."]
-transform = Transform3D(0.035, 0, 0, 0, 0.035, 0, 0, 0, 0.035, 0, 0, 0)
 
 [node name="BaseModel" type="Node3D" parent="WeaponModel"]
 

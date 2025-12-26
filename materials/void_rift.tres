@@ -1,0 +1,16 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://bx4vhtjtvt2rx"]
+
+[ext_resource type="Shader" uid="uid://cxdgfrc8fdynf" path="res://materials/void_rift.gdshader" id="1_8e6yr"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_8e6yr")
+shader_parameter/color_core = Color(0.2, 0.8, 1, 1)
+shader_parameter/color_rift = Color(0.6, 0.1, 1, 1)
+shader_parameter/scroll_speed = 0.35
+shader_parameter/noise_scale = 6.0
+shader_parameter/distortion_strength = 0.25
+shader_parameter/glow_strength = 3.0
+shader_parameter/vein_glow = 5.0
+shader_parameter/camo_blend = 0.7
+shader_parameter/vein_threshold = 0.75

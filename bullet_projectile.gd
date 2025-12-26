@@ -1,17 +1,19 @@
 ##############################################################################
 # Bullet Projectile
-# Physical projectile spawned when bullets travel beyond effective range
+# Physical projectile with gravity and damage falloff
 ##############################################################################
 
 extends Area3D
 class_name BulletProjectile
 
 #region CONFIGURATION
-var velocity: Vector3  # Direction and speed
+var velocity: Vector3  # Direction and speed (affected by gravity)
 var damage: float  # Base damage
-var damage_falloff_rate: float  # Damage lost per 5 meters
+var effective_range: float  # Range where full damage is dealt
+var damage_falloff_rate: float  # Damage lost per 5 meters beyond effective range
 var min_damage_mult: float  # Minimum damage multiplier
-var distance_traveled: float = 0.0  # Distance traveled beyond effective range
+var bullet_drop: float  # Gravity affecting bullet (m/s^2)
+var distance_traveled: float = 0.0  # Total distance traveled from spawn
 var shooter_id: int  # Multiplayer shooter ID
 var shooter_parent  # Reference to shooter's player node
 var ammo_type: String = ""  # Ammo type for special effects (incendiary, etc.)
@@ -40,13 +42,15 @@ func _ready():
 	collision_layer = 0  # Projectile doesn't block anything
 	collision_mask = 1  # Detect world geometry and players
 
-func setup(start_pos: Vector3, direction: Vector3, speed: float, base_damage: float, falloff_rate: float, min_damage: float, shooter_player, shooter_net_id: int, ammo_type_id: String = "", armor_mult: float = 1.0, health_mult: float = 1.0, hs_mult: float = 2.0):
+func setup(start_pos: Vector3, direction: Vector3, speed: float, base_damage: float, eff_range: float, falloff_rate: float, min_damage: float, drop: float, shooter_player, shooter_net_id: int, ammo_type_id: String = "", armor_mult: float = 1.0, health_mult: float = 1.0, hs_mult: float = 2.0):
 	"""Initialize the projectile with all necessary data"""
 	global_position = start_pos
 	velocity = direction.normalized() * speed
 	damage = base_damage
+	effective_range = eff_range
 	damage_falloff_rate = falloff_rate
 	min_damage_mult = min_damage
+	bullet_drop = drop
 	shooter_parent = shooter_player
 	shooter_id = shooter_net_id
 	ammo_type = ammo_type_id
@@ -65,6 +69,9 @@ func _physics_process(delta):
 	if lifetime >= MAX_LIFETIME:
 		queue_free()
 		return
+
+	# Apply gravity to velocity
+	velocity.y -= bullet_drop * delta
 
 	# Calculate movement this frame
 	var move_distance = velocity.length() * delta
@@ -169,17 +176,23 @@ func _handle_impact(result: Dictionary, is_headshot: bool = false):
 		_create_bullet_hole(hit_point, hit_normal)
 
 func _calculate_damage() -> float:
-	"""Calculate damage based on distance traveled beyond effective range"""
-	# Damage lost per meter = damage_falloff_rate / 5
-	var damage_lost_per_meter = damage_falloff_rate / 5.0
-	var total_damage_lost = damage_lost_per_meter * distance_traveled
+	"""Calculate damage based on distance traveled (full damage within effective range)"""
+	var final_damage = damage
 
-	# Calculate final damage
-	var final_damage = damage - total_damage_lost
+	# Only apply falloff beyond effective range
+	if distance_traveled > effective_range:
+		var distance_beyond_effective = distance_traveled - effective_range
 
-	# Clamp to minimum damage
-	var min_damage = damage * min_damage_mult
-	final_damage = max(final_damage, min_damage)
+		# Damage lost per meter = damage_falloff_rate / 5
+		var damage_lost_per_meter = damage_falloff_rate / 5.0
+		var total_damage_lost = damage_lost_per_meter * distance_beyond_effective
+
+		# Calculate final damage
+		final_damage = damage - total_damage_lost
+
+		# Clamp to minimum damage
+		var min_damage = damage * min_damage_mult
+		final_damage = max(final_damage, min_damage)
 
 	return final_damage
 

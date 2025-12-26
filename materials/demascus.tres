@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://bkvkfnp0tqloy"]
+
+[ext_resource type="Shader" uid="uid://biax62iodrwmo" path="res://materials/demascus.gdshader" id="1_s2x5n"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_s2x5n")
+shader_parameter/steel_dark = Vector3(0.16, 0.16, 0.16)
+shader_parameter/steel_light = Vector3(0.28, 0.28, 0.28)
+shader_parameter/metallic_base = 0.9
+shader_parameter/roughness_base = 0.45
+shader_parameter/pattern_scale = 6.0
+shader_parameter/layer_contrast = 0.6
+shader_parameter/camo_blend = 0.9

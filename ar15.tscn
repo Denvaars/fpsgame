@@ -1,6 +1,6 @@
-[gd_scene load_steps=3 format=3 uid="uid://cpkxin4qsby7t"]
+[gd_scene load_steps=3 format=3 uid="uid://dgoaiibw5qfv6"]
 
-[ext_resource type="Script" uid="uid://b60y7mjjpwcm8" path="res://ar15.gd" id="1_ar15"]
+[ext_resource type="Script" path="res://ar15.gd" id="1_ar15"]
 [ext_resource type="PackedScene" uid="uid://b3mo12xqbig8j" path="res://ar15.glb" id="2_scn1j"]
 
 [node name="AR15" type="Node3D"]

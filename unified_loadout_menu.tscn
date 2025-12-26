@@ -1,0 +1,313 @@
+[gd_scene load_steps=2 format=3 uid="uid://cnvw7q3y8ijk2"]
+
+[ext_resource type="Script" path="res://unified_loadout_menu.gd" id="1_unified"]
+
+[node name="UnifiedLoadoutMenu" type="Panel"]
+anchors_preset = 15
+anchor_right = 1.0
+anchor_bottom = 1.0
+grow_horizontal = 2
+grow_vertical = 2
+script = ExtResource("1_unified")
+
+[node name="Title" type="Label" parent="."]
+layout_mode = 1
+anchors_preset = 5
+anchor_left = 0.5
+anchor_right = 0.5
+offset_left = -150.0
+offset_top = 10.0
+offset_right = 150.0
+offset_bottom = 50.0
+grow_horizontal = 2
+text = "LOADOUT CUSTOMIZATION"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="MainLayout" type="HBoxContainer" parent="."]
+layout_mode = 1
+offset_left = 10.0
+offset_top = 60.0
+offset_right = 1910.0
+offset_bottom = 1070.0
+
+[node name="LoadoutSidebar" type="VBoxContainer" parent="MainLayout"]
+custom_minimum_size = Vector2(220, 0)
+layout_mode = 2
+
+[node name="SidebarTitle" type="Label" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+text = "LOADOUTS"
+horizontal_alignment = 1
+
+[node name="HSeparator" type="HSeparator" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+
+[node name="NewButton" type="Button" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+text = "+ New Loadout"
+
+[node name="HSeparator2" type="HSeparator" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+
+[node name="LoadoutListScroll" type="ScrollContainer" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="LoadoutListContainer" type="VBoxContainer" parent="MainLayout/LoadoutSidebar/LoadoutListScroll"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="HSeparator3" type="HSeparator" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+
+[node name="RenameButton" type="Button" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+text = "Rename"
+
+[node name="DeleteButton" type="Button" parent="MainLayout/LoadoutSidebar"]
+layout_mode = 2
+text = "Delete"
+
+[node name="VSeparator" type="VSeparator" parent="MainLayout"]
+layout_mode = 2
+
+[node name="CustomizationPanel" type="ScrollContainer" parent="MainLayout"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VBoxContainer" type="VBoxContainer" parent="MainLayout/CustomizationPanel"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="WeaponSlotsLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+text = "WEAPON SLOTS"
+horizontal_alignment = 1
+
+[node name="SlotButtons" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+alignment = 1
+
+[node name="Slot1Button" type="Button" parent="MainLayout/CustomizationPanel/VBoxContainer/SlotButtons"]
+layout_mode = 2
+text = "Primary (Slot 1)"
+
+[node name="Slot2Button" type="Button" parent="MainLayout/CustomizationPanel/VBoxContainer/SlotButtons"]
+layout_mode = 2
+text = "Secondary (Slot 2)"
+
+[node name="Slot3Button" type="Button" parent="MainLayout/CustomizationPanel/VBoxContainer/SlotButtons"]
+layout_mode = 2
+text = "Sidearm (Slot 3)"
+
+[node name="HSeparator" type="HSeparator" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="WeaponDropdownSection" type="VBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/WeaponDropdownSection"]
+layout_mode = 2
+text = "Selected Weapon:"
+
+[node name="WeaponDropdown" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/WeaponDropdownSection"]
+layout_mode = 2
+
+[node name="HSeparator2" type="HSeparator" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="MainContentLayout" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+size_flags_vertical = 3
+
+[node name="AttachmentsSection" type="VBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="AttachmentsLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection"]
+layout_mode = 2
+text = "ATTACHMENTS"
+horizontal_alignment = 1
+
+[node name="AttachmentLayout" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection"]
+layout_mode = 2
+
+[node name="LeftColumn" type="VBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="MuzzleLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+text = "Muzzle"
+
+[node name="MuzzleSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+
+[node name="BarrelLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+text = "Barrel"
+
+[node name="BarrelSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+
+[node name="OpticLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+text = "Optic"
+
+[node name="OpticSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+
+[node name="StockLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+text = "Stock"
+
+[node name="StockSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+
+[node name="RailLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+text = "Rail"
+
+[node name="RailSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+
+[node name="RearGripLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+text = "Rear Grip"
+
+[node name="RearGripSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/LeftColumn"]
+layout_mode = 2
+
+[node name="RightColumn" type="VBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ForegripLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+text = "Foregrip"
+
+[node name="ForegripSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+
+[node name="UnderbarrelLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+text = "Underbarrel"
+
+[node name="UnderbarrelSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+
+[node name="MagazineLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+text = "Magazine"
+
+[node name="MagazineSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+
+[node name="HopUpLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+text = "Hop-Up"
+
+[node name="HopUpSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+
+[node name="AmmoLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+text = "Ammo Type"
+
+[node name="AmmoSlot" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/AttachmentsSection/AttachmentLayout/RightColumn"]
+layout_mode = 2
+
+[node name="CosmeticsSection" type="VBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="CosmeticsPlaceholder" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MainContentLayout/CosmeticsSection"]
+layout_mode = 2
+text = "COSMETICS (created dynamically)"
+horizontal_alignment = 1
+
+[node name="HSeparator3" type="HSeparator" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="AbilitiesLabel" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+text = "ABILITIES & ARMOR"
+horizontal_alignment = 1
+
+[node name="TacticalSection" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/TacticalSection"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+text = "Tactical:"
+
+[node name="TacticalDropdown" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/TacticalSection"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="MovementSection" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/MovementSection"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+text = "Movement:"
+
+[node name="MovementDropdown" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/MovementSection"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="ArmorSection" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/ArmorSection"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+text = "Armor Vest:"
+
+[node name="ArmorVestDropdown" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/ArmorSection"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="VSeparator2" type="VSeparator" parent="MainLayout"]
+layout_mode = 2
+
+[node name="RightPanel" type="VBoxContainer" parent="MainLayout"]
+custom_minimum_size = Vector2(500, 0)
+layout_mode = 2
+
+[node name="PreviewPlaceholder" type="Label" parent="MainLayout/RightPanel"]
+custom_minimum_size = Vector2(400, 400)
+layout_mode = 2
+text = "3D PREVIEW
+(created dynamically)"
+horizontal_alignment = 1
+vertical_alignment = 1
+
+[node name="HSeparator" type="HSeparator" parent="MainLayout/RightPanel"]
+layout_mode = 2
+
+[node name="StatsLabel" type="Label" parent="MainLayout/RightPanel"]
+layout_mode = 2
+text = "WEAPON STATS"
+horizontal_alignment = 1
+
+[node name="StatsPanel" type="ScrollContainer" parent="MainLayout/RightPanel"]
+layout_mode = 2
+size_flags_vertical = 3
+vertical_scroll_bar_visibility = 1
+
+[node name="StatsContainer" type="HBoxContainer" parent="MainLayout/RightPanel/StatsPanel"]
+layout_mode = 2
+size_flags_horizontal = 3
+size_flags_vertical = 0
+
+[node name="LeftColumn" type="VBoxContainer" parent="MainLayout/RightPanel/StatsPanel/StatsContainer"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="RightColumn" type="VBoxContainer" parent="MainLayout/RightPanel/StatsPanel/StatsContainer"]
+layout_mode = 2
+size_flags_horizontal = 3

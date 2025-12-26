@@ -2,7 +2,18 @@
   "permissions": {
     "allow": [
       "Bash(godot:*)",
-      "Bash(ls:*)"
+      "Bash(ls:*)",
+      "Bash(git checkout:*)",
+      "Bash(git add:*)",
+      "Bash(git commit:*)",
+      "Bash(where /r \"C:\\Users\\pleca\\AppData\\Local\" loadout.save)",
+      "Bash(find:*)",
+      "Bash(dir:*)",
+      "Bash(findstr:*)",
+      "Bash(grep:*)",
+      "Bash(del \"C:\\Users\\pleca\\AppData\\Roaming\\Godot\\app_userdata\\fpstest\\loadout.save\")",
+      "Bash(del nul)",
+      "Bash(rm:*)"
     ]
   }
 }

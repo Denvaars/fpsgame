@@ -15,7 +15,7 @@ var current_stats: WeaponStats  # Calculated from base + attachments
 #region NODE REFERENCES
 @onready var camera: Camera3D
 @onready var raycast: RayCast3D
-@onready var muzzle_flash: OmniLight3D
+@onready var muzzle_flash: Node3D
 @onready var shoot_sound: AudioStreamPlayer3D
 var weapon_name_label = null
 var ammo_count_label = null
@@ -53,6 +53,18 @@ var current_spread: float = 0.0
 # Attachment nodes
 var attachment_nodes: Dictionary = {}
 
+# Procedural animation settings
+var view_sway_intensity: float = 5.0  # Looking around tilt intensity
+var strafe_sway_intensity: float = -5  # Strafing movement intensity
+var shooting_recoil_visual_intensity: float = 2.0  # Visual shooting recoil intensity
+var ads_sway_multiplier: float = 0.2  # Sway intensity when aiming (0.0 - 1.0, lower = less sway)
+
+# Procedural animation state
+var previous_camera_rotation: Vector2 = Vector2.ZERO  # Previous camera rotation for view sway
+var sway_position_offset: Vector3 = Vector3.ZERO  # Current sway position offset
+var sway_rotation_offset: Vector3 = Vector3.ZERO  # Current sway rotation offset
+var shooting_visual_recoil: float = 0.0  # Visual recoil offset from shooting
+
 # Position constants (can be overridden by weapon config)
 var HIP_POSITION: Vector3 = Vector3(0.3, -0.2, -0.4)
 var ADS_POSITION: Vector3 = Vector3(0, -0.15, -0.3)
@@ -70,11 +82,11 @@ var ANIM_TRANSITION_SPEED: float = 12.0
 ##############################################################################
 
 func _ready():
-	# Get camera reference
+	# Get camera reference (optional - may be null in preview mode)
 	camera = get_parent() as Camera3D
 	if not camera:
-		push_error("BaseWeapon must be child of Camera3D")
-		return
+		print("[BaseWeapon] Running in preview mode (no camera)")
+		# Preview mode - weapon not attached to camera
 
 	# Create raycast if it doesn't exist
 	if not has_node("RayCast3D"):
@@ -84,19 +96,55 @@ func _ready():
 	else:
 		raycast = $RayCast3D
 
-	# Create muzzle flash if it doesn't exist
+	# Create muzzle flash - replace old OmniLight3D if it exists
+	if has_node("MuzzleFlash"):
+		var old_flash = get_node("MuzzleFlash")
+		# If it's the old OmniLight3D type, remove it
+		if old_flash is OmniLight3D:
+			old_flash.queue_free()
+			remove_child(old_flash)
+
 	if not has_node("MuzzleFlash"):
-		muzzle_flash = OmniLight3D.new()
-		muzzle_flash.name = "MuzzleFlash"
-		muzzle_flash.light_energy = 2.0
-		muzzle_flash.light_color = Color(1.0, 0.8, 0.4)
-		muzzle_flash.omni_range = 3.0
-		add_child(muzzle_flash)
+		# Load muzzle flash particle scene
+		var muzzle_flash_scene = load("res://muzzle_flash.tscn")
+		if muzzle_flash_scene:
+			muzzle_flash = muzzle_flash_scene.instantiate()
+			muzzle_flash.name = "MuzzleFlash"
+			muzzle_flash.scale = Vector3(0.2, 0.2, 0.2)  # Scale down to 20%
+			add_child(muzzle_flash)
+
+			# Position at muzzle attachment point if it exists
+			var muzzle_point = get_node_or_null("MuzzleAttachmentPoint")
+			if muzzle_point:
+				muzzle_flash.position = muzzle_point.position
+			else:
+				# Default muzzle position (forward from weapon)
+				muzzle_flash.position = Vector3(0, 0, -0.5)
+
+			# Set particles to one_shot mode so they don't loop
+			var muzzle_planes = muzzle_flash.get_node_or_null("MuzzlePlanes")
+			var muzzle_cone = muzzle_flash.get_node_or_null("MuzzleCone")
+			if muzzle_planes and muzzle_planes is GPUParticles3D:
+				muzzle_planes.one_shot = true
+				muzzle_planes.emitting = false
+			if muzzle_cone and muzzle_cone is GPUParticles3D:
+				muzzle_cone.one_shot = true
+				muzzle_cone.emitting = false
+
+			# Add light component to the muzzle flash
+			var flash_light = OmniLight3D.new()
+			flash_light.name = "FlashLight"
+			flash_light.light_energy = 2.0
+			flash_light.light_color = Color(1.0, 0.8, 0.4)
+			flash_light.omni_range = 3.0
+			flash_light.visible = false
+			muzzle_flash.add_child(flash_light)
+			print("[WEAPON] Created new muzzle flash particle system")
+		else:
+			print("[WEAPON] Failed to load muzzle_flash.tscn!")
 	else:
 		muzzle_flash = $MuzzleFlash
-
-	if muzzle_flash:
-		muzzle_flash.visible = false
+		print("[WEAPON] Using existing MuzzleFlash node")
 
 	# Get shoot sound reference
 	if not has_node("ShootSound"):
@@ -108,17 +156,18 @@ func _ready():
 	else:
 		shoot_sound = $ShootSound
 
-	# Get UI references if they exist
-	if camera.has_node("UI/WeaponHUD/WeaponName"):
-		weapon_name_label = camera.get_node("UI/WeaponHUD/WeaponName")
-	if camera.has_node("UI/WeaponHUD/AmmoCount"):
-		ammo_count_label = camera.get_node("UI/WeaponHUD/AmmoCount")
+	# Get UI references if they exist (only in gameplay mode)
+	if camera:
+		if camera.has_node("UI/WeaponHUD/WeaponName"):
+			weapon_name_label = camera.get_node("UI/WeaponHUD/WeaponName")
+		if camera.has_node("UI/WeaponHUD/AmmoCount"):
+			ammo_count_label = camera.get_node("UI/WeaponHUD/AmmoCount")
 
 	# Set initial position
 	position = HIP_POSITION
 
-	# Start hidden
-	visible = false
+	# Start hidden in gameplay mode, visible in preview mode
+	visible = not camera  # Visible if no camera (preview mode)
 
 ## Initialize weapon from config
 func initialize(config: WeaponConfig):
@@ -129,6 +178,9 @@ func initialize(config: WeaponConfig):
 
 	# Calculate final stats
 	_calculate_final_stats()
+
+	# Debug: Check crouch stat
+	print("[STAT DEBUG] After calculating stats, crouch_recoil_mult = ", current_stats.crouch_recoil_mult)
 
 	# Set initial ammo
 	current_ammo = current_stats.mag_capacity
@@ -145,6 +197,7 @@ func initialize(config: WeaponConfig):
 	_apply_cosmetics()
 
 	print("BaseWeapon initialized: ", config.weapon_name, " with ", config.equipped_attachments.size(), " attachments")
+	print("[ATTACHMENT DEBUG] Equipped attachments: ", config.equipped_attachments)
 
 ##############################################################################
 # STAT CALCULATION
@@ -166,11 +219,26 @@ func _calculate_final_stats():
 
 		var attachment = AttachmentDatabase.get_attachment(attachment_id)
 		if attachment:
-			_apply_attachment_modifiers(attachment)
+			_apply_attachment_modifiers(attachment, attachment_id)
 
-func _apply_attachment_modifiers(attachment: AttachmentData):
-	for stat_name in attachment.stat_modifiers:
-		var modifier = attachment.stat_modifiers[stat_name]
+func _apply_attachment_modifiers(attachment: AttachmentData, attachment_id: String):
+	"""Apply attachment stat modifiers, with weapon-specific overrides if defined"""
+	# Check if this weapon has overrides for this attachment
+	var stat_modifiers = attachment.stat_modifiers
+	if weapon_config and weapon_config.attachment_stat_overrides.has(attachment_id):
+		# Use weapon-specific overrides instead of default attachment modifiers
+		var overrides = weapon_config.attachment_stat_overrides[attachment_id]
+		# Convert override format to modifier format
+		stat_modifiers = {}
+		for stat_name in overrides:
+			stat_modifiers[stat_name] = {
+				"type": "override",
+				"value": overrides[stat_name]
+			}
+		print("Applied weapon-specific override for ", attachment_id, ": ", overrides)
+
+	for stat_name in stat_modifiers:
+		var modifier = stat_modifiers[stat_name]
 		var current_value = current_stats.get(stat_name)
 
 		if current_value == null:
@@ -203,6 +271,7 @@ func _apply_attachments():
 
 	# Sort attachments by dependency (parents first, then children)
 	var sorted_attachments = _sort_attachments_by_dependency(weapon_config.equipped_attachments)
+	print("[ATTACHMENT DEBUG] Sorted attachment order: ", sorted_attachments)
 
 	# Spawn attachment meshes in order
 	for slot_name in sorted_attachments:
@@ -277,6 +346,8 @@ func _load_base_model():
 		print("⚠ Base model not found: ", base_model_path)
 
 func _spawn_attachment_mesh(slot_name: String, attachment: AttachmentData):
+	print("[SPAWN DEBUG] Attempting to spawn: ", attachment.attachment_name, " (slot: ", slot_name, ")")
+
 	# Load attachment mesh scene
 	if not FileAccess.file_exists(attachment.mesh_scene_path):
 		print("  ⚠ Attachment model not found: ", attachment.mesh_scene_path)
@@ -295,7 +366,7 @@ func _spawn_attachment_mesh(slot_name: String, attachment: AttachmentData):
 	var use_automatic_positioning := false
 
 	# Check if this attachment uses automatic positioning (has parent_attachment_slot OR mount_point set)
-	var has_mount_point = not attachment.mount_point.is_empty() and attachment.mount_point != "center"
+	var has_mount_point = not attachment.mount_point.is_empty()
 	var has_parent_slot = not attachment.parent_attachment_slot.is_empty()
 
 	if has_parent_slot:
@@ -305,12 +376,18 @@ func _spawn_attachment_mesh(slot_name: String, attachment: AttachmentData):
 			parent_node = attachment_nodes[attachment.parent_attachment_slot]
 			print("  → Chaining ", attachment.attachment_name, " to ", attachment.parent_attachment_slot)
 		else:
-			print("  → Parent attachment '", attachment.parent_attachment_slot, "' not found, mounting to base at ", attachment.mount_point)
-			# Parent not found, use base model and calculate from its geometry
-			if has_node("WeaponModel/BaseModel"):
-				parent_node = $WeaponModel/BaseModel
+			# Parent not found - check for fallback (e.g., "bolt" when "rail" is missing for foregrips)
+			var fallback_parent = _get_attachment_parent_fallback(attachment.parent_attachment_slot, attachment.attachment_slot)
+			if fallback_parent and attachment_nodes.has(fallback_parent):
+				parent_node = attachment_nodes[fallback_parent]
+				print("  → Parent '", attachment.parent_attachment_slot, "' not found, using fallback '", fallback_parent, "'")
 			else:
-				parent_node = self
+				print("  → Parent attachment '", attachment.parent_attachment_slot, "' not found, mounting to base at ", attachment.mount_point)
+				# Parent not found, use base model and calculate from its geometry
+				if has_node("WeaponModel/BaseModel"):
+					parent_node = $WeaponModel/BaseModel
+				else:
+					parent_node = self
 	elif has_mount_point:
 		# Use automatic positioning on base model
 		use_automatic_positioning = true
@@ -471,13 +548,30 @@ func _get_attachment_point_name(slot_name: String) -> String:
 		"optic": return "OpticAttachmentPoint"
 		"stock": return "StockAttachmentPoint"
 		"rail": return "BarrelAttachmentPoint"  # Rail mounts at same location as barrel
+		"bolt": return "BoltAttachmentPoint"  # Bolt attachment for pump shotguns
 		"rear_grip": return "RearGripAttachmentPoint"
-		"foregrip": return "ForegripAttachmentPoint"
-		"underbarrel": return "UnderbarrelAttachmentPoint"
+		"foregrip": return "ForeGripAttachmentPoint"  # Note: Capital G to match Blender naming
+		"underbarrel": return "UnderBarrelAttachmentPoint"  # Capital B to match Blender naming
 		"magazine": return "MagazineAttachmentPoint"
 		"hop_up": return "HopUpAttachmentPoint"
 		"ammo_type": return "AmmoAttachmentPoint"
 		_: return ""
+
+func _get_attachment_parent_fallback(parent_slot: String, attachment_slot: String) -> String:
+	"""Get fallback parent slot for attachments when the requested parent doesn't exist
+	For example, foregrips normally chain to 'rail', but on shotguns they should chain to 'bolt'
+	Underbarrels don't get a fallback and mount directly to the base"""
+
+	# Only foregrips get fallback mounting when rail is missing
+	if parent_slot == "rail" and attachment_slot == "foregrip":
+		# Foregrip looking for rail but rail doesn't exist -> try bolt (shotgun)
+		return "bolt"
+	elif parent_slot == "bolt" and attachment_slot == "foregrip":
+		# Foregrip looking for bolt but bolt doesn't exist -> try rail (rifle)
+		return "rail"
+
+	# All other attachments (including underbarrel) get no fallback and mount to base
+	return ""
 
 func _get_socket_name_from_slot(slot_name: String) -> String:
 	# Convert slot name to socket name (e.g., "muzzle" -> "Muzzle")
@@ -504,13 +598,113 @@ func _apply_weapon_materials_to_mesh(mesh_instance: Node):
 ##############################################################################
 
 func _apply_cosmetics():
-	# TODO: Implement cosmetic system
-	# - Apply primary/secondary materials
+	"""Apply cosmetic customizations (materials, decals, charms, etc.)"""
+	if not weapon_config:
+		return
+
+	# Apply material colors
+	_apply_materials()
+
+	# TODO: Future cosmetic features
 	# - Add decals
 	# - Add charms
 	# - Setup tracers
 	# - Setup reactive animations
-	pass
+
+func _apply_materials():
+	"""Apply primary, secondary, and emissive material presets to weapon mesh"""
+	if not weapon_config:
+		return
+
+	# Get material preset IDs from config
+	var primary_id = weapon_config.primary_material
+	var secondary_id = weapon_config.secondary_material
+	var emissive_id = weapon_config.emissive_material
+
+	# Get material presets from MaterialDatabase
+	var primary_preset = MaterialDatabase.get_material_preset(primary_id)
+	var secondary_preset = MaterialDatabase.get_material_preset(secondary_id)
+	var emissive_preset = MaterialDatabase.get_material_preset(emissive_id)
+
+	# Find all MeshInstance3D nodes in weapon hierarchy
+	var mesh_instances = _get_all_mesh_instances(self)
+
+	for mesh_instance in mesh_instances:
+		if not mesh_instance is MeshInstance3D:
+			continue
+
+		# Apply materials based on surface count
+		var surface_count = mesh_instance.get_surface_override_material_count()
+		if surface_count == 0 and mesh_instance.mesh:
+			surface_count = mesh_instance.mesh.get_surface_count()
+
+		for surface_idx in range(surface_count):
+			# Get existing material to preserve properties like textures
+			var existing_material = mesh_instance.get_surface_override_material(surface_idx)
+			if not existing_material:
+				existing_material = mesh_instance.mesh.surface_get_material(surface_idx)
+
+			# Determine material type by checking material name first, then fall back to surface index
+			var material_name = ""
+			if existing_material:
+				material_name = existing_material.resource_name.to_lower()
+
+			var is_primary = material_name.contains("primary") or material_name.contains("mat_primary")
+			var is_secondary = material_name.contains("secondary") or material_name.contains("mat_secondary")
+			var is_emissive = material_name.contains("emissive") or material_name.contains("mat_emissive")
+
+			# Determine which preset to use
+			var preset: MaterialDatabase.MaterialPreset
+			if is_emissive or (not is_primary and not is_secondary and surface_idx == 2):
+				preset = emissive_preset
+			elif is_secondary or (not is_primary and not is_emissive and surface_idx == 1):
+				preset = secondary_preset
+			else:
+				preset = primary_preset
+
+			# Create material from preset
+			var material: Material = _create_material_from_preset(preset, existing_material, is_emissive)
+
+			# Set material
+			mesh_instance.set_surface_override_material(surface_idx, material)
+
+	print("Applied materials: Primary=", primary_id, " Secondary=", secondary_id, " Emissive=", emissive_id)
+
+func _create_material_from_preset(preset: MaterialDatabase.MaterialPreset, existing_material: Material, is_emissive: bool) -> Material:
+	"""Create a material from a preset, preserving existing texture properties"""
+	if preset.type == MaterialDatabase.MaterialType.RESOURCE:
+		# Load and use the material resource
+		var mat = MaterialDatabase.create_material_for_preset(preset)
+		return mat
+	else:
+		# Create a color-based StandardMaterial3D
+		var material = StandardMaterial3D.new()
+
+		# Copy properties from existing material if it exists and is a StandardMaterial3D
+		if existing_material and existing_material is StandardMaterial3D:
+			# Copy texture properties
+			material.albedo_texture = existing_material.albedo_texture
+			material.metallic_texture = existing_material.metallic_texture
+			material.roughness_texture = existing_material.roughness_texture
+			material.normal_texture = existing_material.normal_texture
+			# Only copy shading mode and cull mode
+			material.shading_mode = existing_material.shading_mode
+			material.cull_mode = existing_material.cull_mode
+
+		# Only apply color tint if there's no albedo texture (preserve textured materials)
+		var has_texture = material.albedo_texture != null
+		if not has_texture:
+			material.albedo_color = preset.color_value
+
+		# Apply emissive properties if needed
+		if is_emissive:
+			material.emission_enabled = true
+			material.emission = preset.color_value
+			material.emission_energy_multiplier = 1.5
+		else:
+			material.emission_enabled = false
+
+		return material
 
 ##############################################################################
 # MAIN UPDATE LOOP
@@ -518,6 +712,10 @@ func _apply_cosmetics():
 
 func _process(delta):
 	if not visible or not current_stats:
+		return
+
+	# Skip gameplay logic in preview mode (no camera)
+	if not camera:
 		return
 
 	# Don't process if player has inventory open
@@ -531,6 +729,7 @@ func _process(delta):
 	# Update systems
 	_update_reload(delta)
 	_update_aiming()
+	_update_procedural_animations(delta)
 	_update_weapon_position(delta)
 	_update_weapon_fov(delta)
 	_handle_shooting()
@@ -555,6 +754,86 @@ func _update_reload(delta):
 	if Input.is_action_just_pressed("reload") and not is_reloading and current_ammo < current_stats.mag_capacity:
 		is_reloading = true
 		reload_timer = 0.0
+
+##############################################################################
+# PROCEDURAL ANIMATIONS
+##############################################################################
+
+func _wrap_angle(angle: float) -> float:
+	"""Wrap angle to range [-PI, PI] to prevent rotation jump issues"""
+	while angle > PI:
+		angle -= TAU
+	while angle < -PI:
+		angle += TAU
+	return angle
+
+func _update_procedural_animations(delta):
+	"""Update procedural weapon sway and animations"""
+	var player_node = camera.get_parent()
+
+	# Apply ADS multiplier to reduce sway when aiming
+	var sway_mult = ads_sway_multiplier if is_aiming else 1.0
+
+	# === VIEW SWAY (Looking around) ===
+	# Calculate camera rotation delta with proper angle wrapping
+	var current_camera_rotation = Vector2(camera.rotation.x, player_node.rotation.y if player_node else 0)
+
+	# Calculate wrapped angle difference to prevent flicking at rotation boundaries
+	var rotation_delta = Vector2(
+		_wrap_angle(current_camera_rotation.x - previous_camera_rotation.x),
+		_wrap_angle(current_camera_rotation.y - previous_camera_rotation.y)
+	)
+
+	# Clamp delta to prevent extreme sway from rapid movements
+	rotation_delta.x = clamp(rotation_delta.x, -0.1, 0.1)
+	rotation_delta.y = clamp(rotation_delta.y, -0.1, 0.1)
+
+	previous_camera_rotation = current_camera_rotation
+
+	# Apply view sway tilt (gun tilts opposite to camera rotation)
+	var target_view_tilt = Vector3(
+		-rotation_delta.x * 50.0 * view_sway_intensity * sway_mult,  # Pitch tilt
+		rotation_delta.y * 30.0 * view_sway_intensity * sway_mult,   # Yaw tilt
+		-rotation_delta.y * 20.0 * view_sway_intensity * sway_mult   # Roll tilt (gun leans into turns)
+	)
+
+	# === STRAFE SWAY (Movement) ===
+	var target_strafe_offset = Vector3.ZERO
+	var target_strafe_tilt = Vector3.ZERO
+
+	if player_node:
+		# Get horizontal velocity
+		var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z)
+		var local_velocity = horizontal_velocity.rotated(Vector3.UP, -player_node.rotation.y)
+
+		# Strafe sway - gun moves opposite to strafe direction
+		target_strafe_offset = Vector3(
+			-local_velocity.x * 0.001 * strafe_sway_intensity * sway_mult,  # Left/right offset
+			0,
+			0
+		)
+
+		# Strafe tilt - gun tilts into the strafe direction
+		target_strafe_tilt = Vector3(
+			0,
+			0,
+			local_velocity.x * 0.5 * strafe_sway_intensity * sway_mult  # Roll tilt when strafing
+		)
+
+	# === SHOOTING VISUAL RECOIL ===
+	# Decay shooting recoil
+	shooting_visual_recoil = lerp(shooting_visual_recoil, 0.0, 15.0 * delta)
+
+	var target_shooting_offset = Vector3(0, 0, shooting_visual_recoil)
+	var target_shooting_tilt = Vector3(shooting_visual_recoil * -100.0, 0, 0)
+
+	# === COMBINE ALL SWAY ===
+	var target_sway_rotation = target_view_tilt + target_strafe_tilt + target_shooting_tilt
+	var target_sway_position = target_strafe_offset + target_shooting_offset
+
+	# Smooth interpolation
+	sway_rotation_offset = sway_rotation_offset.lerp(target_sway_rotation, 10.0 * delta)
+	sway_position_offset = sway_position_offset.lerp(target_sway_position, 8.0 * delta)
 
 ##############################################################################
 # ADS & WEAPON POSITIONING
@@ -605,8 +884,9 @@ func _update_weapon_position(delta):
 		target_pos = ADS_POSITION
 		target_rot = Vector3.ZERO
 
-	position = position.lerp(target_pos, ANIM_TRANSITION_SPEED * delta)
-	rotation_degrees = rotation_degrees.lerp(target_rot, ANIM_TRANSITION_SPEED * delta)
+	# Apply procedural sway offsets
+	position = position.lerp(target_pos + sway_position_offset, ANIM_TRANSITION_SPEED * delta)
+	rotation_degrees = rotation_degrees.lerp(target_rot + sway_rotation_offset, ANIM_TRANSITION_SPEED * delta)
 
 func _update_weapon_fov(delta):
 	if not camera is Camera3D:
@@ -669,8 +949,12 @@ func shoot():
 	if current_ammo <= 0:
 		return
 
-	# Check fire rate
-	if time_since_shot < current_stats.fire_rate:
+	# Check fire rate (apply ADS multiplier if aiming)
+	var actual_fire_rate = current_stats.fire_rate
+	if is_aiming:
+		actual_fire_rate *= current_stats.ads_fire_rate_mult
+
+	if time_since_shot < actual_fire_rate:
 		return
 
 	# Fire bullet
@@ -684,6 +968,9 @@ func shoot():
 
 	# Apply recoil
 	_apply_recoil()
+
+	# Apply visual recoil (weapon kickback animation)
+	shooting_visual_recoil += 0.02 * shooting_recoil_visual_intensity
 
 	# Show muzzle flash
 	_show_muzzle_flash()
@@ -707,6 +994,18 @@ func _update_burst_fire(delta):
 func _apply_recoil():
 	var recoil_multiplier = 1.0 if is_aiming else 0.5
 
+	# Apply crouch recoil reduction
+	var player_node = camera.get_parent()
+	if player_node:
+		# Check movement_state: CROUCHING = 3, PRONE = 4
+		var movement_state = player_node.get("movement_state")
+		var is_crouching = (movement_state == 3 or movement_state == 4)
+		print("[RECOIL DEBUG] Movement state: ", movement_state, " | crouch_recoil_mult stat: ", current_stats.crouch_recoil_mult)
+		if is_crouching:
+			recoil_multiplier *= current_stats.crouch_recoil_mult
+
+	print("[RECOIL DEBUG] Aiming: ", is_aiming, " | Crouching: ", (player_node.get("movement_state") == 3 or player_node.get("movement_state") == 4) if player_node else false, " | Final multiplier: ", recoil_multiplier)
+
 	var kick_vertical = current_stats.vertical_recoil * recoil_multiplier
 	var kick_horizontal = randf_range(
 		-current_stats.horizontal_recoil,
@@ -722,12 +1021,43 @@ func _apply_recoil():
 	recoil_target_y += kick_horizontal
 
 func _show_muzzle_flash():
-	if muzzle_flash:
-		muzzle_flash.light_energy = 2.0 * current_stats.muzzle_flash_size
-		muzzle_flash.visible = true
-		await get_tree().create_timer(0.05).timeout
-		if muzzle_flash:
-			muzzle_flash.visible = false
+	if not muzzle_flash:
+		print("[MUZZLE FLASH] No muzzle_flash node found!")
+		return
+
+	# Check if flashhider is equipped
+	var has_flashhider = false
+	if weapon_config and weapon_config.equipped_attachments.has("muzzle"):
+		var muzzle_id = weapon_config.equipped_attachments["muzzle"]
+		if muzzle_id.contains("flashhider") or muzzle_id.contains("flash_hider"):
+			has_flashhider = true
+			print("[MUZZLE FLASH] Flashhider equipped, hiding flash")
+
+	# Trigger particle effects
+	var muzzle_planes = muzzle_flash.get_node_or_null("MuzzlePlanes")
+	var muzzle_cone = muzzle_flash.get_node_or_null("MuzzleCone")
+
+	print("[MUZZLE FLASH] MuzzlePlanes found: ", muzzle_planes != null)
+	print("[MUZZLE FLASH] MuzzleCone found: ", muzzle_cone != null)
+
+	if not has_flashhider:
+		# Show particles only if no flashhider (one_shot mode)
+		if muzzle_planes and muzzle_planes is GPUParticles3D:
+			muzzle_planes.restart()
+			print("[MUZZLE FLASH] Started MuzzlePlanes")
+		if muzzle_cone and muzzle_cone is GPUParticles3D:
+			muzzle_cone.restart()
+			print("[MUZZLE FLASH] Started MuzzleCone")
+
+		# Show light only if no flashhider
+		var flash_light = muzzle_flash.get_node_or_null("FlashLight")
+		if flash_light:
+			flash_light.light_energy = 2.0 * current_stats.muzzle_flash_size
+			flash_light.visible = true
+			print("[MUZZLE FLASH] Light visible")
+			await get_tree().create_timer(0.05).timeout
+			if flash_light:
+				flash_light.visible = false
 
 func _play_shoot_sound():
 	if not shoot_sound:
@@ -748,94 +1078,53 @@ func _play_shoot_sound():
 		shoot_sound.play()
 
 func _fire_bullet():
+	"""Fire projectile(s) with spread - supports shotgun pellet system"""
 	var total_spread = 0.0
 
-	if not is_aiming:
-		total_spread = current_spread
+	# Add base inherent spread (for shotguns)
+	total_spread = current_stats.base_spread
 
-		var player_node = camera.get_parent()
-		if player_node:
-			var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
-			total_spread += horizontal_velocity * 0.01  # Movement spread
+	# Add shooting spread
+	total_spread += current_spread
 
-		total_spread = min(total_spread, current_stats.max_spread)
+	var player_node = camera.get_parent()
+	if player_node:
+		var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
+		total_spread += horizontal_velocity * 0.01  # Movement spread
 
-	# Apply random spread
-	var spread_x = randf_range(-total_spread, total_spread)
-	var spread_y = randf_range(-total_spread, total_spread)
+	total_spread = min(total_spread, current_stats.max_spread)
 
-	# Calculate ray direction
-	var space_state = get_world_3d().direct_space_state
+	# Get pellet count (1 for normal guns, 8+ for shotguns)
+	var pellet_count = current_stats.pellet_count if current_stats.pellet_count > 0 else 1
+
+	# Handle ADS spread differently for shotguns vs rifles
+	if is_aiming:
+		if pellet_count > 1:
+			# Shotguns: Reduce spread but don't eliminate it
+			total_spread *= 0.5  # 50% spread reduction when aiming
+		else:
+			# Rifles/SMGs: Perfect accuracy when aiming
+			total_spread = 0.0
+
+	# Calculate shot origin
 	var camera_pos = camera.global_position
 	var camera_forward = -camera.global_transform.basis.z
 	var camera_right = camera.global_transform.basis.x
 	var camera_up = camera.global_transform.basis.y
 
-	var spread_direction = (camera_forward + camera_right * spread_x + camera_up * spread_y).normalized()
+	# Fire pellets (1 for normal guns, multiple for shotguns)
+	for i in range(pellet_count):
+		# Apply random spread for each pellet
+		var spread_x = randf_range(-total_spread, total_spread)
+		var spread_y = randf_range(-total_spread, total_spread)
 
-	# PHASE 1: Hitscan within effective range
-	var effective_range_end = camera_pos + spread_direction * current_stats.effective_range
+		var spread_direction = (camera_forward + camera_right * spread_x + camera_up * spread_y).normalized()
 
-	# First check for headshot (Area3D check)
-	var is_headshot = false
-	var headshot_query = PhysicsRayQueryParameters3D.create(camera_pos, effective_range_end)
-	headshot_query.collide_with_areas = true
-	headshot_query.collide_with_bodies = false
-	var headshot_result = space_state.intersect_ray(headshot_query)
-
-	if headshot_result and headshot_result.collider.has_meta("is_headshot_area"):
-		is_headshot = true
-
-	# Then check for body hit
-	var query = PhysicsRayQueryParameters3D.create(camera_pos, effective_range_end)
-	query.collide_with_areas = false
-	query.collide_with_bodies = true
-	var result = space_state.intersect_ray(query)
-
-	if result:
-		# Hit something within effective range - instant hitscan with full damage
-		_handle_hitscan_impact(result, spread_direction, is_headshot)
-	else:
-		# No hit within effective range - spawn projectile
-		_spawn_projectile(effective_range_end, spread_direction)
-
-func _handle_hitscan_impact(result: Dictionary, direction: Vector3, is_headshot: bool = false):
-	"""Handle instant hitscan hit within effective range - always full damage"""
-	var hit_point = result.position
-	var hit_normal = result.normal
-	var collider = result.collider
-
-	var damage = current_stats.damage  # Full damage within effective range
-
-	# Apply headshot multiplier if headshot
-	if is_headshot:
-		damage *= current_stats.headshot_mult
-		print("[HEADSHOT] Damage multiplied by ", current_stats.headshot_mult, "x")
-
-	var distance = camera.global_position.distance_to(hit_point)
-
-	if collider.has_method("take_damage"):
-		var player_parent = camera.get_parent()
-		if collider != player_parent:
-			if player_parent and player_parent.has_method("request_hit_validation"):
-				var target_path = collider.get_path()
-				var shooter_id = multiplayer.get_unique_id()
-				player_parent.request_hit_validation.rpc_id(1, target_path, damage, shooter_id,
-					current_stats.armor_damage_mult, current_stats.health_damage_mult, is_headshot)
-
-			var hit_type = "HEADSHOT" if is_headshot else "HITSCAN"
-			print("[", hit_type, "] Hit: ", collider.name, " for ", damage, " damage at ", distance, "m (within effective range)")
-
-			# Apply burn effect if incendiary ammo equipped
-			_apply_burn_if_incendiary(collider)
-		else:
-			print("[HITSCAN] Prevented self-damage")
-	else:
-		print("[HITSCAN] Hit world: ", collider.name, " at ", hit_point)
-		_create_bullet_hole(hit_point, hit_normal)
+		# Spawn projectile
+		_spawn_projectile(camera_pos, spread_direction)
 
 func _spawn_projectile(start_pos: Vector3, direction: Vector3):
-	"""Spawn a physical projectile beyond effective range"""
+	"""Spawn a physical projectile with gravity and damage falloff"""
 	var projectile_scene = preload("res://bullet_projectile.tscn")
 	var projectile = projectile_scene.instantiate()
 
@@ -851,13 +1140,19 @@ func _spawn_projectile(start_pos: Vector3, direction: Vector3):
 	if weapon_config and weapon_config.equipped_attachments.has("ammo_type"):
 		ammo_type_id = weapon_config.equipped_attachments["ammo_type"]
 
+	# Calculate damage per pellet (total damage divided by pellet count)
+	var pellet_count = current_stats.pellet_count if current_stats.pellet_count > 0 else 1
+	var projectile_damage = current_stats.damage / float(pellet_count)
+
 	projectile.setup(
 		start_pos,
 		direction,
 		current_stats.bullet_velocity,
-		current_stats.damage,
+		projectile_damage,
+		current_stats.effective_range,
 		current_stats.damage_falloff_rate,
 		current_stats.damage_falloff_minimum,
+		current_stats.bullet_drop,
 		player_parent,
 		shooter_id,
 		ammo_type_id,
@@ -866,7 +1161,30 @@ func _spawn_projectile(start_pos: Vector3, direction: Vector3):
 		current_stats.headshot_mult
 	)
 
-	print("[PROJECTILE] Spawned at ", start_pos, " with velocity ", current_stats.bullet_velocity, " m/s")
+	# Spawn tracer for local player only (visual projectile from muzzle)
+	if player_parent and player_parent.get("is_local_player") and player_parent.is_local_player:
+		var muzzle_pos = muzzle_flash.global_position if muzzle_flash else start_pos
+
+		# Calculate target point where bullet is aimed
+		var target_point = start_pos + direction * 1000.0
+
+		# Calculate direction from muzzle to target (so tracer converges with bullet)
+		var tracer_direction = (target_point - muzzle_pos).normalized()
+
+		_spawn_tracer(muzzle_pos, tracer_direction)
+
+	print("[PROJECTILE] Spawned with velocity ", current_stats.bullet_velocity, " m/s, drop ", current_stats.bullet_drop, " m/s^2")
+
+func _spawn_tracer(muzzle_pos: Vector3, direction: Vector3):
+	"""Spawn a visual tracer projectile from muzzle with same physics as bullet"""
+	var tracer_scene = preload("res://bullet_tracer.tscn")
+	var tracer = tracer_scene.instantiate()
+
+	# Add to world
+	get_tree().root.add_child(tracer)
+
+	# Setup tracer with same velocity and drop as bullet (visual only, no collision)
+	tracer.setup(muzzle_pos, direction, current_stats.bullet_velocity, current_stats.bullet_drop)
 
 func _apply_burn_if_incendiary(target: Node):
 	"""Check if incendiary ammo is equipped and apply burn effect to target"""
@@ -977,10 +1295,55 @@ func _apply_recovery(delta):
 # SPREAD SYSTEM
 ##############################################################################
 
-func _update_spread(delta):
-	var is_shooting = Input.is_action_pressed("shoot") and not is_reloading
+func get_total_spread() -> float:
+	"""Get total weapon spread for crosshair visualization"""
+	if not current_stats:
+		return 0.0
 
-	if not is_shooting and current_spread > 0.0:
+	var total_spread = 0.0
+
+	# Get pellet count to determine weapon type
+	var pellet_count = current_stats.pellet_count if current_stats.pellet_count > 0 else 1
+
+	# Add base inherent spread (for hipfire)
+	total_spread = current_stats.base_spread
+
+	if not is_aiming:
+		# Hipfire: Add accumulated spread from firing
+		total_spread += current_spread
+
+		# Add movement spread if we have a camera/player
+		if camera:
+			var player_node = camera.get_parent()
+			if player_node:
+				var horizontal_velocity = Vector3(player_node.velocity.x, 0, player_node.velocity.z).length()
+				total_spread += horizontal_velocity * 0.01  # Movement spread
+
+		total_spread = min(total_spread, current_stats.max_spread)
+	else:
+		# ADS behavior
+		if pellet_count > 1:
+			# Shotguns: Reduce spread but don't eliminate it
+			total_spread *= 0.5
+		else:
+			# Rifles/SMGs: Perfect accuracy when aiming
+			total_spread = 0.0
+
+	return total_spread
+
+func _update_spread(delta):
+	# Determine if we should prevent spread recovery
+	var is_actively_shooting = false
+
+	if current_stats.fire_mode == "FULL_AUTO":
+		# Full-auto: Only prevent recovery if button is held down
+		is_actively_shooting = Input.is_action_pressed("shoot")
+	else:
+		# Semi-auto/Burst: Allow immediate recovery after firing
+		# Only prevent recovery for a brief moment (0.05s) to avoid instant recovery
+		is_actively_shooting = time_since_shot < 0.05
+
+	if not is_actively_shooting and current_spread > 0.0:
 		current_spread = max(0.0, current_spread - current_stats.spread_recovery_rate * delta)
 
 ##############################################################################

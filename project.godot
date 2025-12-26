@@ -20,6 +20,8 @@ config/icon="res://icon.svg"
 MultiplayerManager="*res://multiplayer_manager.gd"
 LoadoutManager="*res://loadout_manager.gd"
 AttachmentDatabase="*res://attachment_database.gd"
+SettingsManager="*res://settings_manager.gd"
+MaterialDatabase="*res://material_database.gd"
 
 [input]
 

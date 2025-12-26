@@ -1,0 +1,10 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://rillkdmhfahj"]
+
+[ext_resource type="Shader" uid="uid://bc5k4caa57nh8" path="res://materials/crimson.gdshader" id="1_eco1b"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_eco1b")
+shader_parameter/red_color = Color(0.6, 0.02, 0.02, 1)
+shader_parameter/metallic = 1.0
+shader_parameter/roughness = 0.05

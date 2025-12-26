@@ -1,0 +1,14 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://buuhnlv07xp0c"]
+
+[ext_resource type="Shader" uid="uid://csd4rgasmjyh3" path="res://materials/iron_ash.gdshader" id="1_oxppp"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_oxppp")
+shader_parameter/metal_color = Vector3(0.22, 0.22, 0.22)
+shader_parameter/grime_color = Vector3(0.12, 0.12, 0.12)
+shader_parameter/metallic_base = 0.85
+shader_parameter/roughness_base = 0.65
+shader_parameter/grime_threshold = 0.55
+shader_parameter/camo_blend = 0.9
+shader_parameter/noise_scale = 10.0

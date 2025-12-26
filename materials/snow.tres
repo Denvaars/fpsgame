@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://bef6nj2s4gq6c"]
+
+[ext_resource type="Shader" uid="uid://b0risvloaq881" path="res://materials/snow.gdshader" id="1_q61p7"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_q61p7")
+shader_parameter/base_red = Color(0.6, 0.05, 0.05, 1)
+shader_parameter/snow_color = Color(1, 1, 1, 1)
+shader_parameter/snow_density = 0.5
+shader_parameter/snow_speed = 0.5
+shader_parameter/snow_scale = 25.0
+shader_parameter/camo_blend = 0.9

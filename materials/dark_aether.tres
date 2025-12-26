@@ -1,0 +1,11 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://cvcscutbvpy5p"]
+
+[ext_resource type="Shader" uid="uid://2o5hrhxwof2o" path="res://materials/dark_aether.gdshader" id="1_7nd0u"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_7nd0u")
+shader_parameter/camo_color = Color(0.6, 0.2, 1, 1)
+shader_parameter/glow_strength = 2.5
+shader_parameter/scroll_speed = 0.2
+shader_parameter/noise_scale = 4.0

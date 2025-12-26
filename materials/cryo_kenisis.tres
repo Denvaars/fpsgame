@@ -1,0 +1,13 @@
+[gd_resource type="ShaderMaterial" load_steps=2 format=3 uid="uid://d33a3pphweu8t"]
+
+[ext_resource type="Shader" uid="uid://uc6eavnulcj" path="res://materials/cryo_kenisis.gdshader" id="1_1entk"]
+
+[resource]
+render_priority = 0
+shader = ExtResource("1_1entk")
+shader_parameter/ice_base = Color(0.6, 0.85, 1, 1)
+shader_parameter/ice_highlight = Color(1, 1, 1, 1)
+shader_parameter/metallic = 0.0
+shader_parameter/roughness = 0.35
+shader_parameter/frost_intensity = 0.25
+shader_parameter/frost_scale = 10.0

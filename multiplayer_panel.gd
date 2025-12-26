@@ -8,14 +8,19 @@ extends Panel
 @onready var host_button = $VBoxContainer/HostButton
 @onready var join_button = $VBoxContainer/JoinButton
 @onready var address_input = $VBoxContainer/AddressInput
+@onready var map_selector = $VBoxContainer/MapSelector
 @onready var status_label = $VBoxContainer/StatusLabel
 @onready var start_game_button = $VBoxContainer/StartGameButton
 
 func _ready():
+	# Populate map selector
+	_populate_map_selector()
+
 	# Connect UI signals
 	host_button.pressed.connect(_on_host_pressed)
 	join_button.pressed.connect(_on_join_pressed)
 	start_game_button.pressed.connect(_on_start_game_pressed)
+	map_selector.item_selected.connect(_on_map_selected)
 
 	# Connect MultiplayerManager signals
 	MultiplayerManager.server_started.connect(_on_server_started)
@@ -24,6 +29,35 @@ func _ready():
 	MultiplayerManager.player_connected.connect(_on_player_connected)
 	MultiplayerManager.player_disconnected.connect(_on_player_disconnected)
 	MultiplayerManager.upnp_completed.connect(_on_upnp_completed)
+
+##############################################################################
+# MAP SELECTION
+##############################################################################
+
+func _populate_map_selector():
+	"""Populate the map dropdown with available maps"""
+	map_selector.clear()
+
+	var maps = MapManager.get_available_maps()
+	var selected_id = MapManager.get_selected_map_id()
+	var selected_index = 0
+
+	for i in range(maps.size()):
+		var map_id = maps[i]
+		var map_name = MapManager.get_map_name(map_id)
+		map_selector.add_item(map_name)
+		map_selector.set_item_metadata(i, map_id)
+
+		if map_id == selected_id:
+			selected_index = i
+
+	map_selector.select(selected_index)
+
+func _on_map_selected(index: int):
+	"""Called when user selects a map"""
+	var map_id = map_selector.get_item_metadata(index)
+	MapManager.set_selected_map(map_id)
+	print("Map selected: ", MapManager.get_map_name(map_id))
 
 ##############################################################################
 # NETWORKING
@@ -71,7 +105,9 @@ func _on_start_game_pressed():
 @rpc("authority", "call_local", "reliable")
 func _load_level():
 	"""Load the level (called on all peers)"""
-	get_tree().change_scene_to_file("res://nuke_town.tscn")
+	var map_path = MapManager.get_selected_map_path()
+	print("Loading map: ", map_path)
+	get_tree().change_scene_to_file(map_path)
 
 ##############################################################################
 # SIGNAL HANDLERS

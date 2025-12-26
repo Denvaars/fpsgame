@@ -113,6 +113,43 @@ const PLATE_HEAL_TIME = 0.5  # Time to heal one plate in seconds
 const PLATE_HEAL_DELAY = 0.75  # Delay between finishing one plate and starting the next
 #endregion
 
+#region CLIMBING CONSTANTS
+# Height thresholds for different climb behaviors
+const CLIMB_AUTO_STEP_HEIGHT = 1.0      # Instant step-over
+const CLIMB_FAST_MANTLE_HEIGHT = 2.0    # Automatic smooth mantle
+const CLIMB_ASSISTED_MAX_HEIGHT = 4.0   # Max assisted climb height
+
+# Climb detection
+const CLIMB_CHEST_OFFSET = 0.6          # Raycast from chest height
+const CLIMB_WALL_DETECT_RANGE = 0.8     # Forward range for wall detection
+const CLIMB_LEDGE_SEARCH_HEIGHT = 5.0   # Max upward search for ledge
+const CLIMB_FORWARD_ANGLE_THRESHOLD = 90.0  # Max degrees from forward (more forgiving)
+const CLIMB_MIN_FORWARD_SPEED = 2.0     # Min speed to trigger climb
+
+# Mantle movement
+const MANTLE_SPEED = 7.5                # Speed of fast mantle (slower, more realistic)
+const ASSISTED_CLIMB_SPEED = 4.0        # Speed of assisted climb (legacy, not used for optimistic climb)
+const CLIMB_HORIZONTAL_OFFSET = 0.8     # How far forward to place player on ledge
+const CLIMB_VERTICAL_OFFSET = 1.8       # Extra height above ledge to ensure player is on top
+const CLIMB_INITIAL_SPEED = 2.5         # Initial climb speed (slightly slower)
+const CLIMB_MAX_TIME = 1.5              # Maximum climb duration in seconds
+const CLIMB_SLOWDOWN_TIME = 1.0         # Start slowing down after this many seconds
+
+# Rejection physics
+const CLIMB_REJECT_VERTICAL_IMPULSE = 4.0  # Increased for better bounce
+const CLIMB_REJECT_BACKWARD_IMPULSE = 3.0
+
+# Climb state tracking
+const CLIMB_FORWARD_CHECK_INTERVAL = 0.1  # Check every 100ms
+
+# Momentum and physics
+const CLIMB_MOMENTUM_RETENTION = 0.95     # Keep 95% of horizontal velocity when starting climb
+const CLIMB_FRICTION = 3.5                # How quickly horizontal velocity decays during climb (lower = more slippery)
+const CLIMB_ACCELERATION = 20.0           # How quickly you accelerate upward when climbing
+const CLIMB_DECEL_DISTANCE = 1.0          # Start slowing down when within this distance of max height
+const MANTLE_RANGE_ABOVE_HEAD = 0.25      # Can mantle ledges up to this distance above head
+#endregion
+
 #region ARMOR VEST TYPES
 enum ArmorVest {
 	LIGHT,      # 3 plates (75 shield), 1.15x speed
@@ -143,7 +180,18 @@ enum MovementState {
 	CROUCHING,     # Crouched position
 	PRONE,         # Lying down
 	DIVING,        # Dolphin dive in progress (sprint + prone)
-	DASHING        # Ability dash in progress
+	DASHING,       # Ability dash in progress
+	MANTLING,      # Fast automatic mantle (1.0-2.0 units)
+	CLIMBING       # Assisted climb (2.0-4.0 units)
+}
+
+# Climb type classification
+enum ClimbType {
+	NONE,
+	AUTO_STEP,
+	FAST_MANTLE,
+	ASSISTED_CLIMB,
+	REJECTED
 }
 
 # Selected abilities
@@ -170,6 +218,8 @@ enum TacticalAbility { NONE, STIM, PHASE }
 @onready var crosshair_left = $Camera3D/UI/Crosshair/Left
 @onready var crosshair_right = $Camera3D/UI/Crosshair/Right
 @onready var pickup_raycast = $Camera3D/PickupRaycast
+@onready var climb_wall_raycast: RayCast3D = $Camera3D/ClimbWallRaycast
+@onready var climb_ledge_raycast: RayCast3D = $Camera3D/ClimbLedgeRaycast
 @onready var weapon_table_menu = $Camera3D/UI/WeaponTableMenu
 @onready var pause_menu = $Camera3D/UI/PauseMenu
 
@@ -189,6 +239,7 @@ var hitmarker_sound: AudioStreamPlayer = null
 var shield_break_sound: AudioStreamPlayer = null
 var kill_sound: AudioStreamPlayer = null
 var headshot_sound: AudioStreamPlayer = null
+var mantle_sound: AudioStreamPlayer = null
 
 # Low health vignette effect
 var low_health_vignette: ColorRect = null
@@ -217,6 +268,25 @@ var dash_cooldown_timer = 0.0
 
 # Ability tracking
 var ability_used = false  # Has ability been used this jump?
+#endregion
+
+#region CLIMBING STATE VARIABLES
+# Climb detection
+var climb_check_timer = 0.0
+var detected_climb_height = 0.0
+var detected_ledge_position = Vector3.ZERO
+
+# Active climb state
+var climb_in_progress = false
+var climb_start_position = Vector3.ZERO
+var climb_target_position = Vector3.ZERO
+var climb_tween: Tween = null
+var climb_requires_input = false
+var climb_wall_normal = Vector3.ZERO  # Store wall normal for bounce-back direction
+var climb_height_traveled = 0.0  # Track how high we've climbed
+var climb_time = 0.0  # Track how long we've been climbing
+var mantle_ledge_position = Vector3.ZERO  # Store ledge position for dynamic mantle check
+var mantle_phase = 0  # 0 = not mantling, 1 = moving up, 2 = moving forward
 #endregion
 
 #region ABILITY SYSTEM VARIABLES
@@ -625,6 +695,9 @@ func _process_player_movement(delta):
 	if is_local_player:
 		_update_hitmarker(delta)
 
+	# Handle climbing system
+	_handle_climb_system(delta)
+
 	# Apply gravity
 	_apply_gravity(delta)
 
@@ -714,6 +787,16 @@ func _update_movement_state(delta):
 			# Land from dive, go prone
 			movement_state = MovementState.PRONE
 		# Stay in DIVING state until we land
+		return
+
+	# 2.5 CLIMBING state (assisted climb in progress)
+	if movement_state == MovementState.CLIMBING:
+		# Stay in climbing until tween completes or canceled
+		return
+
+	# 2.6 MANTLING state (fast mantle in progress)
+	if movement_state == MovementState.MANTLING:
+		# Stay in mantling until tween completes
 		return
 
 	# 3. AIRBORNE state (in the air)
@@ -959,6 +1042,16 @@ func _process_movement(delta):
 	if movement_state == MovementState.DASHING:
 		velocity.x = dash_direction.x * DASH_SPEED
 		velocity.z = dash_direction.z * DASH_SPEED
+		return
+
+	# CLIMBING state - velocity-based movement, handled by climb system
+	if movement_state == MovementState.CLIMBING:
+		# Don't zero velocity - climb system controls it
+		return
+
+	# MANTLING state - dynamic mantle with feet-clearance check
+	if movement_state == MovementState.MANTLING:
+		_update_mantle()
 		return
 
 	# SLIDING state - apply friction
@@ -1259,6 +1352,10 @@ func _set_phase_visual(enabled: bool):
 
 func can_use_weapons() -> bool:
 	"""Check if player can currently use weapons"""
+	# Can't shoot during assisted climb
+	if movement_state == MovementState.CLIMBING:
+		return false
+
 	# Can't shoot while phasing (activating, active, or deactivating)
 	if phase_activating or phase_active or phase_deactivating:
 		return false
@@ -2154,6 +2251,12 @@ func _create_hitmarker_audio():
 	headshot_sound.bus = "Master"
 	add_child(headshot_sound)
 
+	# Mantle sound
+	mantle_sound = AudioStreamPlayer.new()
+	mantle_sound.stream = load("res://sounds/mantle.wav")
+	mantle_sound.bus = "Master"
+	add_child(mantle_sound)
+
 func _create_low_health_vignette():
 	"""Create red vignette overlay for low health warning"""
 	var ui = $Camera3D/UI
@@ -2709,3 +2812,778 @@ func _sync_position(pos: Vector3, rot: float, vel: Vector3):
 	# Keep buffer from growing too large
 	if position_buffer.size() > 10:
 		position_buffer.pop_front()
+
+#region CLIMBING SYSTEM
+func _check_climb_opportunity() -> ClimbType:
+	"""
+	Detect climb opportunities by raycasting forward and upward
+	Returns the appropriate ClimbType based on detected ledge height
+	"""
+	# Use manual raycasting for more reliable detection
+	var space_state = get_world_3d().direct_space_state
+
+	# Cast forward from actual feet position (player origin is at center of capsule)
+	var feet_offset = -NORMAL_HEIGHT / 2.0 + 0.1  # Feet are half height below origin
+	var ray_origin = global_position + Vector3(0, feet_offset, 0)
+	var ray_direction = -transform.basis.z * CLIMB_WALL_DETECT_RANGE
+	var ray_end = ray_origin + ray_direction
+
+	var query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.exclude = [self]  # Don't hit ourselves
+	query.collision_mask = 1  # Check layer 1
+
+	var wall_result = space_state.intersect_ray(query)
+
+	# Check if we hit a wall
+	if wall_result.is_empty():
+		return ClimbType.NONE
+
+	# Get wall collision info
+	var wall_hit_point = wall_result.position
+	var wall_normal = wall_result.normal
+
+	# Check angle between player forward and wall normal
+	# Wall normal points away from wall, so we check angle with our forward direction
+	var player_forward = -transform.basis.z
+	var angle_to_wall = rad_to_deg(player_forward.angle_to(-wall_normal))
+
+	if angle_to_wall > CLIMB_FORWARD_ANGLE_THRESHOLD:
+		# Not facing wall directly enough
+		return ClimbType.NONE
+
+	# Search upward from wall hit point to find ledge top
+	# Start search slightly in front of wall to avoid hitting the wall itself
+	var search_start = wall_hit_point + wall_normal * 0.1
+
+	# Cast upward to check for ceiling
+	var up_query = PhysicsRayQueryParameters3D.create(
+		search_start,
+		search_start + Vector3(0, CLIMB_LEDGE_SEARCH_HEIGHT, 0)
+	)
+	up_query.exclude = [self]
+	up_query.collision_mask = 1
+
+	var ceiling_result = space_state.intersect_ray(up_query)
+
+	# If raycast hits something above, can't climb (ceiling in the way)
+	if not ceiling_result.is_empty():
+		return ClimbType.REJECTED
+
+	# Find exact ledge top by searching upward from wall
+	var ledge_found = false
+	var ledge_position = Vector3.ZERO
+
+	# Search at incrementing heights to find where the wall ends
+	for height in range(int(CLIMB_LEDGE_SEARCH_HEIGHT * 10)):
+		var test_height = float(height) / 10.0  # Start from hit point, go up in 0.1 increments
+		var test_pos = wall_hit_point + Vector3(0, test_height, 0)
+
+		# Cast backward into the wall to see if we're still inside it
+		var back_query = PhysicsRayQueryParameters3D.create(
+			test_pos + wall_normal * 0.3,  # Start in front of wall
+			test_pos - wall_normal * 0.1   # Cast back into wall
+		)
+		back_query.exclude = [self]
+		back_query.collision_mask = 1
+
+		var back_result = space_state.intersect_ray(back_query)
+
+		if back_result.is_empty():
+			# No longer hitting the wall - we've found the top!
+			ledge_found = true
+			ledge_position = test_pos
+			break
+
+	if not ledge_found:
+		# No ledge found within search range
+		return ClimbType.REJECTED
+
+	# Calculate height difference from player position to ledge
+	var height_diff = ledge_position.y - global_position.y
+	detected_climb_height = height_diff
+	detected_ledge_position = ledge_position
+
+	# Classify based on height
+	# Anything from feet to head (0-2.0 units) = instant mantle
+	if height_diff < NORMAL_HEIGHT:
+		return ClimbType.FAST_MANTLE
+	# Head to max climb height (2.0-4.0 units) = assisted climb
+	elif height_diff < CLIMB_ASSISTED_MAX_HEIGHT:
+		return ClimbType.ASSISTED_CLIMB
+	# Above max height = climb to max then bounce back
+	else:
+		return ClimbType.REJECTED
+
+func _initiate_auto_step(ledge_position: Vector3):
+	"""
+	Instant step-over for small obstacles
+	"""
+	# Calculate target position: ledge top + small forward offset
+	var forward_offset = -transform.basis.z * CLIMB_HORIZONTAL_OFFSET
+	var target = ledge_position + forward_offset
+	target.y = ledge_position.y
+
+	# Instant teleport to target
+	global_position = target
+
+	# Small upward velocity boost to clear edge smoothly
+	velocity.y = max(velocity.y, 2.0)
+
+func _handle_climb_system(delta):
+	"""
+	Check for mantle-able ledges first, otherwise start climbing
+	"""
+	# Handle active climb state (but not if mantling)
+	if climb_in_progress and movement_state != MovementState.MANTLING:
+		_update_active_climb()
+		return
+
+	# If mantling, don't interfere
+	if movement_state == MovementState.MANTLING:
+		return
+
+	# Only detect climbs when airborne and Space is pressed
+	if movement_state != MovementState.AIRBORNE:
+		return
+
+	if not Input.is_action_just_pressed("jump"):
+		return
+
+	# First check if there's a ledge in mantle range (feet to head+0.25m)
+	var ledge = _find_ledge_in_mantle_range()
+	if ledge != Vector3.ZERO:
+		# Ledge in range - mantle immediately!
+		_initiate_fast_mantle(ledge)
+		return
+
+	# No ledge in mantle range - check if there's a wall to climb
+	if _detect_wall_ahead():
+		_start_optimistic_climb()
+
+func _update_active_climb():
+	"""
+	Update active climb - time-based (2.5s total, slow down after 2s)
+	"""
+	var delta = get_physics_process_delta_time()
+
+	# Check if Space released during climb
+	if not Input.is_action_pressed("jump"):
+		_cancel_climb()
+		return
+
+	# Track climb time
+	climb_time += delta
+
+	# Track height for ledge detection
+	var current_height = global_position.y - climb_start_position.y
+	climb_height_traveled = current_height
+
+	# Check if we've reached max climb time
+	if climb_time >= CLIMB_MAX_TIME:
+		_on_optimistic_climb_finished()
+		return
+
+	# Check for ledge in mantle range FIRST (before wall check)
+	var ledge = _find_ledge_in_mantle_range()
+	if ledge != Vector3.ZERO:
+		_transition_to_mantle(ledge)
+		return
+
+	# Check if still against a wall (fall if not and no ledge found)
+	if not _detect_wall_ahead():
+		_fall_off_wall()
+		return
+
+	# Apply friction to horizontal velocity (gradual slowdown)
+	var horizontal_velocity = Vector3(velocity.x, 0, velocity.z)
+	var friction_amount = CLIMB_FRICTION * delta
+
+	if horizontal_velocity.length() > 0:
+		var friction_vector = horizontal_velocity.normalized() * friction_amount
+		if friction_vector.length() > horizontal_velocity.length():
+			# Would overshoot - just stop
+			velocity.x = 0
+			velocity.z = 0
+		else:
+			velocity.x -= friction_vector.x
+			velocity.z -= friction_vector.z
+
+	# Calculate target speed based on time
+	var target_climb_speed = CLIMB_INITIAL_SPEED
+
+	# After 2 seconds, start slowing down over the remaining 0.5 seconds
+	if climb_time >= CLIMB_SLOWDOWN_TIME:
+		var slowdown_duration = CLIMB_MAX_TIME - CLIMB_SLOWDOWN_TIME  # 0.5 seconds
+		var time_in_slowdown = climb_time - CLIMB_SLOWDOWN_TIME
+		var slowdown_progress = time_in_slowdown / slowdown_duration  # 0.0 to 1.0
+
+		# Gradually reduce speed to 0 over the slowdown period
+		target_climb_speed = CLIMB_INITIAL_SPEED * (1.0 - slowdown_progress)
+
+	# Smoothly transition to target speed
+	var transition_rate = CLIMB_ACCELERATION * delta
+	velocity.y = move_toward(velocity.y, target_climb_speed, transition_rate)
+
+func _detect_wall_ahead() -> bool:
+	"""
+	Simple check for wall presence ahead - no height validation
+	Stores wall normal in climb_wall_normal for bounce-back direction
+	"""
+	var space_state = get_world_3d().direct_space_state
+
+	# Cast forward from feet position
+	var feet_offset = -NORMAL_HEIGHT / 2.0 + 0.1
+	var ray_origin = global_position + Vector3(0, feet_offset, 0)
+	var ray_direction = -transform.basis.z * CLIMB_WALL_DETECT_RANGE
+	var ray_end = ray_origin + ray_direction
+
+	var query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.exclude = [self]
+	query.collision_mask = 1
+
+	var wall_result = space_state.intersect_ray(query)
+
+	if wall_result.is_empty():
+		return false
+
+	# Store wall normal for later use (bounce-back)
+	climb_wall_normal = wall_result.normal
+
+	# Check if facing wall directly enough (more forgiving now)
+	var player_forward = -transform.basis.z
+	var angle_to_wall = rad_to_deg(player_forward.angle_to(-climb_wall_normal))
+
+	return angle_to_wall <= CLIMB_FORWARD_ANGLE_THRESHOLD
+
+func _start_optimistic_climb():
+	"""
+	Begin upward climb movement - time-based, starts fast and slows down after 2 seconds
+	"""
+	movement_state = MovementState.CLIMBING
+	climb_in_progress = true
+	climb_start_position = global_position
+	climb_height_traveled = 0.0
+	climb_time = 0.0  # Reset climb timer
+
+	# Preserve horizontal momentum
+	velocity.x *= CLIMB_MOMENTUM_RETENTION
+	velocity.z *= CLIMB_MOMENTUM_RETENTION
+
+	# Start with fast upward speed (or boost existing upward momentum)
+	velocity.y = max(velocity.y, CLIMB_INITIAL_SPEED)
+
+func _find_ledge_in_mantle_range() -> Vector3:
+	"""
+	Check if there's a ledge within mantle range (feet to head+0.25m)
+	Returns ledge position if found, Vector3.ZERO otherwise
+	"""
+	var space_state = get_world_3d().direct_space_state
+
+	# Calculate player bounds
+	var feet_height = global_position.y - NORMAL_HEIGHT / 2.0
+	var head_height = global_position.y + NORMAL_HEIGHT / 2.0
+	var mantle_max_height = head_height + MANTLE_RANGE_ABOVE_HEAD
+
+	# Cast grid of rays from camera (creates forgiving "box" detection)
+	var forward_dir = -transform.basis.z
+	var camera_forward = -camera.global_transform.basis.z
+	var camera_right = camera.global_transform.basis.x
+	var camera_up = camera.global_transform.basis.y
+	var detected_ledges = []
+
+	# Check for low ledges at body level (feet, waist, chest)
+	var low_heights = [feet_height + 0.2, global_position.y - 0.5, global_position.y]
+	for height in low_heights:
+		var ray_origin = Vector3(global_position.x, height, global_position.z)
+		var ray_end = ray_origin + forward_dir * CLIMB_WALL_DETECT_RANGE
+
+		var query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+		query.exclude = [self]
+		query.collision_mask = 1
+
+		var result = space_state.intersect_ray(query)
+		if not result.is_empty():
+			var ledge = _find_ledge_from_wall_hit(result.position, result.normal, feet_height, mantle_max_height, space_state)
+			if ledge != Vector3.ZERO:
+				var is_duplicate = false
+				for existing in detected_ledges:
+					if existing.position.distance_to(ledge) < 0.2:
+						is_duplicate = true
+						break
+				if not is_duplicate:
+					detected_ledges.append({
+						"position": ledge,
+						"normal": result.normal,
+						"hit_point": result.position
+					})
+
+	# THEN: Grid of 5x5 rays from camera = 25 rays (forgiving but not too many)
+	var grid_size = 5
+	var spread = 0.3  # Spread in each direction (meters at 1m distance)
+
+	for v in range(grid_size):
+		for h in range(grid_size):
+			# Calculate offset from center (-1 to +1)
+			var h_offset = (float(h) / float(grid_size - 1) * 2.0 - 1.0) * spread
+			var v_offset = (float(v) / float(grid_size - 1) * 2.0 - 1.0) * spread
+
+			# Ray direction from camera
+			var ray_dir = (camera_forward + camera_right * h_offset + camera_up * v_offset).normalized()
+			var ray_origin = camera.global_position
+			var ray_end = ray_origin + ray_dir * CLIMB_WALL_DETECT_RANGE
+
+			var query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+			query.exclude = [self]
+			query.collision_mask = 1
+
+			var result = space_state.intersect_ray(query)
+			if not result.is_empty():
+					# It's a wall - find ledge
+					var ledge = _find_ledge_from_wall_hit(result.position, result.normal, feet_height, mantle_max_height, space_state)
+					if ledge != Vector3.ZERO:
+						# Check for duplicates
+						var is_duplicate = false
+						for existing in detected_ledges:
+							if existing.position.distance_to(ledge) < 0.2:
+								is_duplicate = true
+								break
+						if not is_duplicate:
+							detected_ledges.append({
+								"position": ledge,
+								"normal": result.normal,
+								"hit_point": result.position
+							})
+
+	# No ledges found
+	if detected_ledges.is_empty():
+		return Vector3.ZERO
+
+	# Pick the ledge closest to where player is looking
+	var best_ledge = detected_ledges[0]
+	var best_dot = -999.0
+
+	for ledge_data in detected_ledges:
+		var to_ledge = (ledge_data.position - camera.global_position).normalized()
+		var dot = camera_forward.dot(to_ledge)
+		if dot > best_dot:
+			best_dot = dot
+			best_ledge = ledge_data
+
+	# Store the wall normal for bounce-back
+	climb_wall_normal = best_ledge.normal
+
+	# Use a sphere cast upward from the detected ledge to check if there's a platform above
+	# This is more forgiving than a single ray
+	var sphere_shape = SphereShape3D.new()
+	sphere_shape.radius = 0.3  # 30cm radius sphere
+
+	var shape_query = PhysicsShapeQueryParameters3D.new()
+	shape_query.shape = sphere_shape
+	shape_query.transform = Transform3D(Basis(), best_ledge.position + Vector3.UP * 2.0)  # Check 2m above ledge
+	shape_query.exclude = [self]
+	shape_query.collision_mask = 1
+
+	var shape_result = space_state.intersect_shape(shape_query)
+
+	if not shape_result.is_empty():
+		# There's something above the detected edge - search for the actual top surface
+		var search_start = best_ledge.position + Vector3.UP * 5.0
+		var search_end = best_ledge.position + Vector3.DOWN * 1.0
+
+		var top_search_query = PhysicsRayQueryParameters3D.create(search_start, search_end)
+		top_search_query.exclude = [self]
+		top_search_query.collision_mask = 1
+
+		var top_result = space_state.intersect_ray(top_search_query)
+		if not top_result.is_empty() and top_result.normal.y > 0.7:
+			# Found a top surface
+			var true_ledge_height = top_result.position.y
+
+			# Check if it's in mantle range
+			if true_ledge_height >= feet_height and true_ledge_height <= mantle_max_height:
+				# Use the top surface
+				return top_result.position
+			else:
+				# Top surface out of range - can't mantle
+				return Vector3.ZERO
+		else:
+			# No valid top surface found - can't mantle
+			return Vector3.ZERO
+
+	# Nothing above - this IS the top edge, use it
+	return best_ledge.position
+
+func _find_ledge_from_wall_hit(wall_hit_point: Vector3, wall_normal: Vector3, feet_height: float, mantle_max_height: float, space_state: PhysicsDirectSpaceState3D) -> Vector3:
+
+	# Check for floating platform by casting downward from multiple positions
+	# This catches platforms even when we hit them at angles/edges
+	var forward_dir = (wall_hit_point - global_position).normalized()
+	forward_dir.y = 0
+	if forward_dir.length() < 0.1:
+		forward_dir = -transform.basis.z
+	else:
+		forward_dir = forward_dir.normalized()
+
+	# Try multiple positions: at hit, and slightly inward toward player
+	var test_positions = [
+		wall_hit_point,  # Where we hit
+		wall_hit_point - forward_dir * 0.3,  # 30cm toward player
+		wall_hit_point - forward_dir * 0.6   # 60cm toward player
+	]
+
+	for test_pos in test_positions:
+		var down_ray_start = Vector3(test_pos.x, wall_hit_point.y + 10.0, test_pos.z)
+		var down_ray_end = Vector3(test_pos.x, feet_height - 0.5, test_pos.z)
+
+		var down_query = PhysicsRayQueryParameters3D.create(down_ray_start, down_ray_end)
+		down_query.exclude = [self]
+		down_query.collision_mask = 1
+
+		var down_result = space_state.intersect_ray(down_query)
+		if not down_result.is_empty():
+			# Found a surface - check if it's a top surface (normal points up)
+			if down_result.normal.y > 0.7:  # It's a horizontal top surface
+				var ledge_height = down_result.position.y
+				if ledge_height >= feet_height and ledge_height <= mantle_max_height:
+					# Found a valid platform top - return it
+					return down_result.position
+
+	# Check if we hit a horizontal surface directly
+	if abs(wall_normal.y) > 0.7:
+		if wall_normal.y > 0:  # Normal points up = top surface
+			var ledge_height = wall_hit_point.y
+			if ledge_height >= feet_height and ledge_height <= mantle_max_height:
+				return wall_hit_point
+		else:
+			# Normal points down = bottom surface (we're underneath)
+			# Don't mantle to bottom surfaces - reject this completely
+			return Vector3.ZERO
+
+	# Vertical surface (wall) - use original logic
+	# Search upward from wall to find ledge top
+	var search_start = wall_hit_point + wall_normal * 0.1
+
+	# Search for ledge within mantle range (start below feet for low ledges)
+	var search_start_height = feet_height - 0.5  # Start 0.5 units below feet
+	var search_height = mantle_max_height - search_start_height + 1.0  # Extra margin
+	for i in range(int(search_height * 10)):
+		var test_height = search_start_height + float(i) / 10.0
+		var test_pos = Vector3(wall_hit_point.x, test_height, wall_hit_point.z)
+
+		# Cast backward from far forward to catch overhanging ledges
+		var back_query = PhysicsRayQueryParameters3D.create(
+			test_pos + wall_normal * 1.5,
+			test_pos - wall_normal * 0.1
+		)
+		back_query.exclude = [self]
+		back_query.collision_mask = 1
+
+		var back_result = space_state.intersect_ray(back_query)
+
+		if back_result.is_empty():
+			# Found ledge top!
+			var ledge_height = test_height
+
+			# Check if ledge is within mantle range
+			if ledge_height >= feet_height and ledge_height <= mantle_max_height:
+				return test_pos
+
+			# Ledge found but out of range - continue searching
+			# (Don't return early, there might be valid ledges higher up)
+
+	return Vector3.ZERO
+
+func _check_for_ledge_nearby() -> Vector3:
+	"""
+	Check if there's a ledge at the current position during climb
+	Returns ledge position if found, Vector3.ZERO otherwise
+	"""
+	var space_state = get_world_3d().direct_space_state
+
+	# Cast forward from current position to find wall
+	var ray_origin = global_position
+	var ray_direction = -transform.basis.z * CLIMB_WALL_DETECT_RANGE
+	var ray_end = ray_origin + ray_direction
+
+	var query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
+	query.exclude = [self]
+	query.collision_mask = 1
+
+	var wall_result = space_state.intersect_ray(query)
+
+	if wall_result.is_empty():
+		# No wall ahead - might be a ledge!
+		# Cast downward to find the top of the ledge
+		var down_query = PhysicsRayQueryParameters3D.create(
+			global_position + (-transform.basis.z * CLIMB_HORIZONTAL_OFFSET),
+			global_position + (-transform.basis.z * CLIMB_HORIZONTAL_OFFSET) + Vector3(0, -1.0, 0)
+		)
+		down_query.exclude = [self]
+		down_query.collision_mask = 1
+
+		var ledge_result = space_state.intersect_ray(down_query)
+
+		if not ledge_result.is_empty():
+			# Found ledge surface below us
+			var ledge_pos = ledge_result.position
+
+			# Check if ledge is within reasonable mantle range
+			var height_diff = abs(ledge_pos.y - global_position.y)
+			if height_diff < 1.5:  # Within reasonable range
+				return ledge_pos
+
+	return Vector3.ZERO
+
+func _transition_to_mantle(ledge_position: Vector3):
+	"""
+	Transition from climbing to dynamic mantle
+	"""
+	movement_state = MovementState.MANTLING
+	mantle_phase = 1  # Phase 1: moving up
+	mantle_ledge_position = ledge_position
+	climb_start_position = global_position
+
+	# Play mantle sound
+	if mantle_sound:
+		mantle_sound.play()
+
+	# Camera rotation animation - tilt down then back up
+	var camera_start_rotation = camera.rotation.x
+	var tween = create_tween()
+	tween.tween_property(camera, "rotation:x", camera_start_rotation - deg_to_rad(15), 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(camera, "rotation:x", camera_start_rotation, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+
+	# Start moving upward at constant speed
+	velocity.x = 0
+	velocity.z = 0
+	velocity.y = MANTLE_SPEED
+
+func _update_mantle():
+	"""
+	Dynamic mantle update - check if feet clear ledge, then push forward
+	"""
+	if mantle_phase == 1:
+		# Phase 1: Moving up - check if feet are above ledge
+		var feet_height = global_position.y - NORMAL_HEIGHT / 2.0
+
+		# Check if feet have cleared the ledge height
+		if feet_height >= mantle_ledge_position.y:
+			mantle_phase = 2
+			velocity.y = 0
+			# Push forward in player direction
+			var forward_dir = -transform.basis.z
+			velocity.x = forward_dir.x * MANTLE_SPEED
+			velocity.z = forward_dir.z * MANTLE_SPEED
+		else:
+			# Continue moving up at constant speed
+			velocity.y = MANTLE_SPEED
+			velocity.x = 0
+			velocity.z = 0
+
+	elif mantle_phase == 2:
+		# Phase 2: Moving forward - push in player direction
+		velocity.y = 0
+		var forward_dir = -transform.basis.z
+		velocity.x = forward_dir.x * MANTLE_SPEED
+		velocity.z = forward_dir.z * MANTLE_SPEED
+
+		# Check if we've moved far enough forward
+		var horizontal_offset = Vector3(
+			global_position.x - climb_start_position.x,
+			0,
+			global_position.z - climb_start_position.z
+		)
+		if horizontal_offset.length() > CLIMB_HORIZONTAL_OFFSET:
+			_finish_mantle()
+
+func _finish_mantle():
+	"""
+	Complete the mantle and return to normal movement
+	"""
+	mantle_phase = 0
+	climb_in_progress = false
+
+	# Re-enable collision
+	collision_layer = 1
+	collision_mask = 1
+
+	# Stop all momentum from the mantle push
+	velocity = Vector3.ZERO
+
+	if is_on_floor():
+		movement_state = MovementState.GROUNDED
+	else:
+		movement_state = MovementState.AIRBORNE
+
+func _on_optimistic_climb_finished():
+	"""
+	Called when optimistic climb reaches max height without finding ledge
+	"""
+	# No ledge found - bounce player back away from wall while preserving momentum
+	climb_in_progress = false
+
+	movement_state = MovementState.AIRBORNE
+
+	# Add upward impulse (current velocity.y is the climb speed, replace with bounce)
+	velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
+
+	# Add bounce impulse away from wall (adds to existing horizontal momentum)
+	var bounce_dir = climb_wall_normal.normalized()
+	velocity.x += bounce_dir.x * CLIMB_REJECT_BACKWARD_IMPULSE
+	velocity.z += bounce_dir.z * CLIMB_REJECT_BACKWARD_IMPULSE
+
+func _initiate_fast_mantle(ledge_position: Vector3):
+	"""
+	Dynamic mantle - pulls up until feet clear ledge, then pushes forward
+	"""
+	movement_state = MovementState.MANTLING
+	climb_in_progress = true
+	mantle_phase = 1  # Phase 1: moving up
+	mantle_ledge_position = ledge_position
+	climb_start_position = global_position
+
+	# Disable collision during mantle to prevent getting stuck under platforms
+	collision_layer = 0
+	collision_mask = 0
+
+	# Play mantle sound
+	if mantle_sound:
+		mantle_sound.play()
+
+	# Camera rotation animation - tilt down then back up
+	var camera_start_rotation = camera.rotation.x
+	var tween = create_tween()
+	tween.tween_property(camera, "rotation:x", camera_start_rotation - deg_to_rad(15), 0.2).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_OUT)
+	tween.tween_property(camera, "rotation:x", camera_start_rotation, 0.3).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN_OUT)
+
+	# Start moving upward at constant speed
+	velocity.x = 0
+	velocity.z = 0
+	velocity.y = MANTLE_SPEED
+
+func _on_climb_finished():
+	"""
+	Called when climb tween completes
+	"""
+	climb_in_progress = false
+	climb_requires_input = false
+	climb_tween = null
+
+	# Return to appropriate state
+	if is_on_floor():
+		movement_state = MovementState.GROUNDED
+	else:
+		movement_state = MovementState.AIRBORNE
+
+func _initiate_assisted_climb(ledge_position: Vector3):
+	"""
+	Slower climb for tall obstacles
+	"""
+	movement_state = MovementState.CLIMBING
+	climb_in_progress = true
+	climb_requires_input = true
+	climb_start_position = global_position
+
+	# Calculate intermediate and final positions
+	# First move UP to ledge height
+	var up_position = Vector3(global_position.x, ledge_position.y, global_position.z)
+
+	# Then move FORWARD onto the ledge
+	var forward_offset = -transform.basis.z * CLIMB_HORIZONTAL_OFFSET
+	climb_target_position = ledge_position + forward_offset
+	climb_target_position.y = ledge_position.y
+
+	# Calculate durations based on assisted climb speed (slower)
+	var height_diff = up_position.y - global_position.y
+	var up_duration = height_diff / ASSISTED_CLIMB_SPEED
+	var forward_duration = 0.2  # Slightly slower forward movement
+
+	# Create tween with two phases: up then forward
+	if climb_tween:
+		climb_tween.kill()
+	climb_tween = create_tween()
+	climb_tween.tween_property(self, "global_position", up_position, up_duration).set_trans(Tween.TRANS_LINEAR).set_ease(Tween.EASE_IN_OUT)
+	climb_tween.tween_property(self, "global_position", climb_target_position, forward_duration).set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_IN_OUT)
+	climb_tween.finished.connect(_on_climb_finished)
+
+	# Zero velocity
+	velocity = Vector3.ZERO
+
+func _cancel_climb():
+	"""
+	Cancel climb mid-way and bounce player back
+	"""
+	if climb_tween:
+		climb_tween.kill()
+		climb_tween = null
+
+	climb_in_progress = false
+	climb_requires_input = false
+
+	# Bounce player back away from wall while preserving horizontal momentum
+	movement_state = MovementState.AIRBORNE
+
+	# Add upward impulse
+	velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
+
+	# Add bounce impulse away from wall (don't replace existing velocity)
+	var bounce_dir = climb_wall_normal.normalized()
+	velocity.x += bounce_dir.x * CLIMB_REJECT_BACKWARD_IMPULSE
+	velocity.z += bounce_dir.z * CLIMB_REJECT_BACKWARD_IMPULSE
+
+func _fall_off_wall():
+	"""
+	Fall off wall naturally when contact is lost - no bounce
+	"""
+	if climb_tween:
+		climb_tween.kill()
+		climb_tween = null
+
+	climb_in_progress = false
+	climb_requires_input = false
+
+	# Just transition to airborne - preserve current velocity
+	movement_state = MovementState.AIRBORNE
+	# velocity preserved as-is, gravity will take over
+
+func _reject_climb():
+	"""
+	Climb to max height then bounce player back when wall is too high
+	"""
+	movement_state = MovementState.CLIMBING
+	climb_in_progress = true
+	climb_start_position = global_position
+
+	# Climb to max height first
+	var max_climb_position = global_position + Vector3(0, CLIMB_ASSISTED_MAX_HEIGHT, 0)
+
+	# Calculate duration
+	var up_duration = CLIMB_ASSISTED_MAX_HEIGHT / ASSISTED_CLIMB_SPEED
+
+	# Create tween to climb to max height
+	if climb_tween:
+		climb_tween.kill()
+	climb_tween = create_tween()
+	climb_tween.tween_property(self, "global_position", max_climb_position, up_duration).set_trans(Tween.TRANS_LINEAR).set_ease(Tween.EASE_IN_OUT)
+	climb_tween.finished.connect(_on_rejection_climb_finished)
+
+	velocity = Vector3.ZERO
+
+func _on_rejection_climb_finished():
+	"""
+	Called when rejection climb reaches max height - apply bounce back
+	"""
+	climb_in_progress = false
+	climb_tween = null
+
+	# Now bounce back away from wall while preserving momentum
+	movement_state = MovementState.AIRBORNE
+
+	# Add upward impulse
+	velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
+
+	# Add bounce impulse away from wall (don't replace existing velocity)
+	var bounce_dir = climb_wall_normal.normalized()
+	velocity.x += bounce_dir.x * CLIMB_REJECT_BACKWARD_IMPULSE
+	velocity.z += bounce_dir.z * CLIMB_REJECT_BACKWARD_IMPULSE
+#endregion

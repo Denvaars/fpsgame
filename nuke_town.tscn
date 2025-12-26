@@ -1,4 +1,4 @@
-[gd_scene load_steps=10 format=3 uid="uid://bvcxk4vipqj1y"]
+[gd_scene load_steps=12 format=3 uid="uid://bvcxk4vipqj1y"]
 
 [ext_resource type="Script" uid="uid://dc338wbucxqx4" path="res://test_level.gd" id="1_script"]
 [ext_resource type="PackedScene" uid="uid://c3sln6ey8if0f" path="res://nuketown_from_call_of_duty...glb" id="2_1c2mv"]
@@ -33,6 +33,10 @@ glow_hdr_threshold = 0.7
 
 [sub_resource type="BoxShape3D" id="BoxShape3D_floor"]
 size = Vector3(100, 0.5, 100)
+
+[sub_resource type="BoxShape3D" id="BoxShape3D_hblxe"]
+
+[sub_resource type="BoxMesh" id="BoxMesh_hblxe"]
 
 [node name="NukeTown" type="Node3D"]
 script = ExtResource("1_script")
@@ -82,5 +86,95 @@ transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 15, 2,
 
 [node name="Target3" parent="." instance=ExtResource("4_target")]
 transform = Transform3D(-4.37114e-08, 0, 1, 0, 1, 0, -1, 0, -4.37114e-08, 15, 2, -5)
+
+[node name="TestBlock" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 22.006794, 0.5248277, -5.513546)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TestBlock"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="TestBlock"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="TestBlock2" type="StaticBody3D" parent="."]
+transform = Transform3D(2.1, 0, 0, 0, 2, 0, 0, 0, 1, 22.007, 1, -7.874)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TestBlock2"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="TestBlock2"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="TestBlock3" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 3, 0, 0, 0, 1, 22.007, 1.5, -10.634907)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TestBlock3"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="TestBlock3"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="TestBlock4" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 4, 0, 0, 0, 1, 22.007, 2, -13.309)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TestBlock4"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="TestBlock4"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="TestBlock5" type="StaticBody3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 5, 0, 0, 0, 1, 22.007, 2.5, -15.653)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="TestBlock5"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="TestBlock5"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="Platform" type="StaticBody3D" parent="."]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 22.007, 2, -24.78732)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Platform"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="Platform"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="Platform3" type="StaticBody3D" parent="."]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 22.007, 1.5, -21.035)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Platform3"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="Platform3"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="Platform2" type="StaticBody3D" parent="."]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 22.007, 2.5, -28.892181)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Platform2"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="Platform2"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="Platform4" type="StaticBody3D" parent="."]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 22.007, 3, -33.348)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Platform4"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="Platform4"]
+mesh = SubResource("BoxMesh_hblxe")
+
+[node name="Platform5" type="StaticBody3D" parent="."]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 22.007, 3.5, -37.171)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Platform5"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="Platform5"]
+mesh = SubResource("BoxMesh_hblxe")
 
 [editable path="Sketchfab_Scene"]

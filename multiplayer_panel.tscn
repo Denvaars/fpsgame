@@ -60,6 +60,16 @@ text = "Join Game"
 [node name="HSeparator3" type="HSeparator" parent="VBoxContainer"]
 layout_mode = 2
 
+[node name="MapLabel" type="Label" parent="VBoxContainer"]
+layout_mode = 2
+text = "Select Map:"
+
+[node name="MapSelector" type="OptionButton" parent="VBoxContainer"]
+layout_mode = 2
+
+[node name="HSeparator5" type="HSeparator" parent="VBoxContainer"]
+layout_mode = 2
+
 [node name="StatusLabel" type="Label" parent="VBoxContainer"]
 layout_mode = 2
 text = "Not connected"

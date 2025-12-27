@@ -31,6 +31,10 @@ const AIR_CONTROL = 0.15
 const JUMP_FATIGUE_THRESHOLD = 2
 const JUMP_FATIGUE_PENALTY = 0.3
 const JUMP_RECOVERY_TIME = 0.8
+
+# Coyote time - grace period for jumping after leaving platform
+const COYOTE_TIME = 0.15  # 150ms window to jump after leaving ground
+const MANTLE_COYOTE_TIME = 0.2  # 200ms window to mantle after leaving range
 #endregion
 
 #region STANCE CONSTANTS
@@ -260,6 +264,7 @@ var time_since_sprint = 0.0
 # Jump system
 var consecutive_jumps = 0
 var time_since_last_jump = 0.0
+var time_since_grounded = 0.0  # Track time since we left the ground (for coyote time)
 
 # Dash ability state (when DASHING)
 var dash_timer = 0.0
@@ -275,6 +280,8 @@ var ability_used = false  # Has ability been used this jump?
 var climb_check_timer = 0.0
 var detected_climb_height = 0.0
 var detected_ledge_position = Vector3.ZERO
+var last_valid_ledge = Vector3.ZERO  # Store last detected ledge for coyote time
+var time_since_ledge_in_range = 0.0  # Track time since ledge was in range
 
 # Active climb state
 var climb_in_progress = false
@@ -285,6 +292,8 @@ var climb_requires_input = false
 var climb_wall_normal = Vector3.ZERO  # Store wall normal for bounce-back direction
 var climb_height_traveled = 0.0  # Track how high we've climbed
 var climb_time = 0.0  # Track how long we've been climbing
+var climb_start_rotation = 0.0  # Store rotation when climb started for look angle limiting
+var climb_direction = Vector3.ZERO  # Store the forward direction when climb started
 var mantle_ledge_position = Vector3.ZERO  # Store ledge position for dynamic mantle check
 var mantle_phase = 0  # 0 = not mantling, 1 = moving up, 2 = moving forward
 #endregion
@@ -317,6 +326,7 @@ var phase_cooldown = 0.0  # Cooldown timer
 #region WEAPON SYSTEM VARIABLES
 var weapons = []  # Array of 3 weapon slots: [Primary, Secondary, Sidearm]
 var current_weapon_index = 0
+var is_swapping_weapon = false  # Track if weapon swap is in progress
 var nearby_weapons = []
 var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
 var inventory_open = false
@@ -421,8 +431,14 @@ func _ready():
 	_update_health_ui()
 	_style_health_bars()
 
-	# Show first weapon
-	switch_weapon(0)
+	# Show first weapon (without animation)
+	if weapons[0] != null:
+		current_weapon_index = 0
+		weapons[0].visible = true
+		# Set to hip position immediately
+		if weapons[0].get("HIP_POSITION") != null:
+			weapons[0].position = weapons[0].HIP_POSITION
+		weapons[0].rotation = Vector3.ZERO
 
 func _initialize_weapons():
 	"""Initialize weapons based on loadout"""
@@ -608,6 +624,17 @@ func _input(event):
 	# Mouse look (only when not in inventory, weapon table, or pause menu)
 	if event is InputEventMouseMotion and not inventory_open and not weapon_table_open and not pause_menu_open:
 		rotate_y(-event.relative.x * mouse_sensitivity)
+
+		# Limit horizontal rotation when climbing (can only look ±90 degrees from start direction)
+		if movement_state == MovementState.CLIMBING:
+			var angle_from_start = wrapf(rotation.y - climb_start_rotation, -PI, PI)
+			var max_angle = PI / 2.0  # 90 degrees left or right
+
+			if angle_from_start > max_angle:
+				rotation.y = climb_start_rotation + max_angle
+			elif angle_from_start < -max_angle:
+				rotation.y = climb_start_rotation - max_angle
+
 		camera.rotate_x(-event.relative.y * mouse_sensitivity)
 		camera.rotation.x = clamp(camera.rotation.x, -PI/2, PI/2)
 
@@ -740,6 +767,12 @@ func _update_timers(delta):
 	if time_since_last_jump >= JUMP_RECOVERY_TIME:
 		consecutive_jumps = 0
 
+	# Update coyote time - track time since leaving ground
+	if is_on_floor():
+		time_since_grounded = 0.0  # Reset while grounded
+	else:
+		time_since_grounded += delta  # Count up while airborne
+
 	# Update dash timer if dashing
 	if movement_state == MovementState.DASHING:
 		dash_timer += delta
@@ -804,6 +837,11 @@ func _update_movement_state(delta):
 		# Reset ability when landing
 		if movement_state != MovementState.AIRBORNE:
 			movement_state = MovementState.AIRBORNE
+
+		# Check for coyote time jump - allow jump shortly after leaving ground
+		if Input.is_action_just_pressed("jump") and time_since_grounded <= COYOTE_TIME:
+			_perform_ground_jump()
+			return
 
 		# Handle jump and ability activation
 		_handle_jump_and_abilities()
@@ -1356,6 +1394,14 @@ func can_use_weapons() -> bool:
 	if movement_state == MovementState.CLIMBING:
 		return false
 
+	# Can't shoot while mantling
+	if movement_state == MovementState.MANTLING:
+		return false
+
+	# Can't shoot while swapping weapons
+	if is_swapping_weapon:
+		return false
+
 	# Can't shoot while phasing (activating, active, or deactivating)
 	if phase_activating or phase_active or phase_deactivating:
 		return false
@@ -1518,6 +1564,10 @@ func _update_weapon_slot_ui(label: Label, slot: int):
 
 func switch_weapon(weapon_index: int):
 	"""Switch to weapon in specified slot"""
+	# Can't switch while already swapping
+	if is_swapping_weapon:
+		return
+
 	# Cancel plate healing when switching weapons
 	_cancel_plate_heal()
 
@@ -1529,18 +1579,92 @@ func switch_weapon(weapon_index: int):
 	if weapons[weapon_index] == null:
 		return
 
-	# Hide current weapon
-	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
-		if weapons[current_weapon_index] != null:
-			weapons[current_weapon_index].visible = false
+	# Same weapon - no need to switch
+	if weapon_index == current_weapon_index:
+		return
 
-	# Show new weapon
+	is_swapping_weapon = true
+
+	var old_weapon = null
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		old_weapon = weapons[current_weapon_index]
+
+	var new_weapon = weapons[weapon_index]
+
+	# Get unequip time from old weapon
+	var unequip_time = 0.3  # Default
+	if old_weapon != null and old_weapon.get("current_stats") != null:
+		unequip_time = old_weapon.current_stats.weapon_swap_speed * 0.5  # Unequip is half the swap time
+
+	# Get equip time from new weapon
+	var equip_time = 0.3  # Default
+	if new_weapon.get("current_stats") != null:
+		equip_time = new_weapon.current_stats.weapon_swap_speed * 0.5  # Equip is half the swap time
+
+	# Start unequip animation on old weapon
+	if old_weapon != null:
+		_play_unequip_animation(old_weapon, unequip_time)
+
+	# Wait for unequip, then equip new weapon
+	await get_tree().create_timer(unequip_time).timeout
+
+	# Hide old weapon
+	if old_weapon != null:
+		old_weapon.visible = false
+
+	# Show and equip new weapon
 	current_weapon_index = weapon_index
-	weapons[current_weapon_index].visible = true
+	new_weapon.visible = true
+	_play_equip_animation(new_weapon, equip_time)
 
 	# Tell other players about weapon switch (only for local player)
 	if is_local_player:
 		_sync_weapon_switch.rpc(weapon_index)
+
+	# Wait for equip animation to finish
+	await get_tree().create_timer(equip_time).timeout
+
+	is_swapping_weapon = false
+
+func _play_unequip_animation(weapon: Node3D, duration: float):
+	"""Animate weapon going down and rotating away"""
+	# Store current transform
+	var start_pos = weapon.position
+	var start_rot = weapon.rotation
+
+	var tween = create_tween()
+	tween.set_parallel(true)
+	tween.set_ease(Tween.EASE_IN)
+	tween.set_trans(Tween.TRANS_QUAD)
+
+	# Move weapon down from current position
+	tween.tween_property(weapon, "position", start_pos + Vector3(0, -0.6, 0), duration)
+	# Rotate weapon to point down (negative pitch = point down)
+	tween.tween_property(weapon, "rotation", start_rot + Vector3(deg_to_rad(-60), 0, 0), duration)
+
+	# Hide weapon when animation completes
+	tween.finished.connect(func(): weapon.visible = false)
+
+func _play_equip_animation(weapon: Node3D, duration: float):
+	"""Animate weapon coming up from below"""
+	# Get weapon's HIP_POSITION (default hold position)
+	var hip_position = Vector3(0.3, -0.2, -0.4)  # Default
+	if weapon.get("HIP_POSITION") != null:
+		hip_position = weapon.HIP_POSITION
+
+	# Start position: below hip position, pointing down
+	weapon.position = hip_position + Vector3(0, -0.6, 0)
+	weapon.rotation = Vector3(deg_to_rad(-60), 0, 0)  # Pitched down 60 degrees
+
+	var tween = create_tween()
+	tween.set_parallel(true)
+	tween.set_ease(Tween.EASE_OUT)
+	tween.set_trans(Tween.TRANS_QUAD)
+
+	# Move to hip position (weapon system will handle fine positioning)
+	tween.tween_property(weapon, "position", hip_position, duration)
+	# Rotate to neutral
+	tween.tween_property(weapon, "rotation", Vector3.ZERO, duration)
 
 func drop_current_weapon():
 	"""Drop currently equipped weapon into the world"""
@@ -2408,11 +2532,16 @@ func _respawn():
 
 		# Reload weapons from loadout
 		_initialize_weapons()
-		current_weapon_index = 0
 		print("Loadout reloaded on respawn")
 
-		# Switch to first weapon to make it visible
-		switch_weapon(0)
+		# Show first weapon immediately (without animation)
+		if weapons[0] != null:
+			current_weapon_index = 0
+			weapons[0].visible = true
+			# Set to hip position immediately
+			if weapons[0].get("HIP_POSITION") != null:
+				weapons[0].position = weapons[0].HIP_POSITION
+			weapons[0].rotation = Vector3.ZERO
 
 	# Re-enable collision and show mesh
 	collision_shape.disabled = false
@@ -2929,6 +3058,12 @@ func _initiate_auto_step(ledge_position: Vector3):
 	# Small upward velocity boost to clear edge smoothly
 	velocity.y = max(velocity.y, 2.0)
 
+func _is_mantle_path_clear(ledge_position: Vector3) -> bool:
+	"""Check if there's enough clearance to mantle without getting stuck"""
+	# TODO: Physics queries aren't detecting obstacles for some reason
+	# For now, just allow all mantles - we'll fix this later
+	return true
+
 func _handle_climb_system(delta):
 	"""
 	Check for mantle-able ledges first, otherwise start climbing
@@ -2942,6 +3077,17 @@ func _handle_climb_system(delta):
 	if movement_state == MovementState.MANTLING:
 		return
 
+	# Update mantle coyote time - track if ledge is in range
+	if movement_state == MovementState.AIRBORNE:
+		var ledge_check = _find_ledge_in_mantle_range()
+		if ledge_check != Vector3.ZERO:
+			# Ledge in range - reset coyote timer and store position
+			last_valid_ledge = ledge_check
+			time_since_ledge_in_range = 0.0
+		else:
+			# No ledge in range - count up coyote time
+			time_since_ledge_in_range += delta
+
 	# Only detect climbs when airborne and Space is pressed
 	if movement_state != MovementState.AIRBORNE:
 		return
@@ -2952,9 +3098,17 @@ func _handle_climb_system(delta):
 	# First check if there's a ledge in mantle range (feet to head+0.25m)
 	var ledge = _find_ledge_in_mantle_range()
 	if ledge != Vector3.ZERO:
-		# Ledge in range - mantle immediately!
-		_initiate_fast_mantle(ledge)
-		return
+		# Check if path is clear before mantling
+		if _is_mantle_path_clear(ledge):
+			_initiate_fast_mantle(ledge)
+			return
+
+	# Mantle coyote time - allow mantle if we were recently in range
+	if time_since_ledge_in_range <= MANTLE_COYOTE_TIME and last_valid_ledge != Vector3.ZERO:
+		# Check if path is clear before mantling
+		if _is_mantle_path_clear(last_valid_ledge):
+			_initiate_fast_mantle(last_valid_ledge)
+			return
 
 	# No ledge in mantle range - check if there's a wall to climb
 	if _detect_wall_ahead():
@@ -2983,14 +3137,59 @@ func _update_active_climb():
 		_on_optimistic_climb_finished()
 		return
 
+	# Check for ceiling above head - if head is hitting ceiling, bounce back
+	var space_state = get_world_3d().direct_space_state
+	var head_pos = global_position + Vector3.UP * (NORMAL_HEIGHT * 0.5)
+
+	# Use a smaller sphere right at head position to detect ceiling contact
+	var sphere = SphereShape3D.new()
+	sphere.radius = 0.3  # Smaller radius
+
+	var ceiling_check = PhysicsShapeQueryParameters3D.new()
+	ceiling_check.shape = sphere
+	ceiling_check.transform = Transform3D(Basis(), head_pos + Vector3.UP * 0.15)  # Closer to head
+	ceiling_check.exclude = [self]
+	ceiling_check.collision_mask = 1
+
+	var ceiling_result = space_state.intersect_shape(ceiling_check)
+
+	if not ceiling_result.is_empty():
+		# Hit ceiling - bounce player back
+		print("Climb blocked by ceiling - bouncing back")
+		climb_in_progress = false
+		movement_state = MovementState.AIRBORNE
+
+		velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
+
+		var bounce_dir = climb_wall_normal.normalized()
+		velocity.x += bounce_dir.x * CLIMB_REJECT_BACKWARD_IMPULSE
+		velocity.z += bounce_dir.z * CLIMB_REJECT_BACKWARD_IMPULSE
+		return
+
 	# Check for ledge in mantle range FIRST (before wall check)
 	var ledge = _find_ledge_in_mantle_range()
 	if ledge != Vector3.ZERO:
-		_transition_to_mantle(ledge)
-		return
+		# Check if path is clear before mantling
+		if _is_mantle_path_clear(ledge):
+			_transition_to_mantle(ledge)
+			return
+		else:
+			# Path blocked - bounce player back like when releasing climb
+			climb_in_progress = false
+			movement_state = MovementState.AIRBORNE
+
+			# Add upward impulse
+			velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
+
+			# Add bounce impulse away from wall
+			var bounce_dir = climb_wall_normal.normalized()
+			velocity.x += bounce_dir.x * CLIMB_REJECT_BACKWARD_IMPULSE
+			velocity.z += bounce_dir.z * CLIMB_REJECT_BACKWARD_IMPULSE
+			return
 
 	# Check if still against a wall (fall if not and no ledge found)
-	if not _detect_wall_ahead():
+	# Use the stored climb direction instead of current facing, so player can look around
+	if not _detect_wall_ahead(false, true):
 		_fall_off_wall()
 		return
 
@@ -3024,17 +3223,22 @@ func _update_active_climb():
 	var transition_rate = CLIMB_ACCELERATION * delta
 	velocity.y = move_toward(velocity.y, target_climb_speed, transition_rate)
 
-func _detect_wall_ahead() -> bool:
+func _detect_wall_ahead(check_facing: bool = true, use_climb_direction: bool = false) -> bool:
 	"""
 	Simple check for wall presence ahead - no height validation
 	Stores wall normal in climb_wall_normal for bounce-back direction
+	@param check_facing: If false, only checks for wall presence, not if player is facing it
+	@param use_climb_direction: If true, uses stored climb_direction instead of current facing
 	"""
 	var space_state = get_world_3d().direct_space_state
 
 	# Cast forward from feet position
 	var feet_offset = -NORMAL_HEIGHT / 2.0 + 0.1
 	var ray_origin = global_position + Vector3(0, feet_offset, 0)
-	var ray_direction = -transform.basis.z * CLIMB_WALL_DETECT_RANGE
+
+	# Use climb direction if specified, otherwise use current facing
+	var forward_dir = climb_direction if use_climb_direction else -transform.basis.z
+	var ray_direction = forward_dir * CLIMB_WALL_DETECT_RANGE
 	var ray_end = ray_origin + ray_direction
 
 	var query = PhysicsRayQueryParameters3D.create(ray_origin, ray_end)
@@ -3048,6 +3252,10 @@ func _detect_wall_ahead() -> bool:
 
 	# Store wall normal for later use (bounce-back)
 	climb_wall_normal = wall_result.normal
+
+	# Skip angle check if requested (used during active climb)
+	if not check_facing:
+		return true
 
 	# Check if facing wall directly enough (more forgiving now)
 	var player_forward = -transform.basis.z
@@ -3064,6 +3272,17 @@ func _start_optimistic_climb():
 	climb_start_position = global_position
 	climb_height_traveled = 0.0
 	climb_time = 0.0  # Reset climb timer
+	climb_start_rotation = rotation.y  # Store starting rotation for look limiting
+	climb_direction = -transform.basis.z  # Store forward direction at climb start
+
+	# Unequip weapon while climbing (play animation)
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			var unequip_time = 0.2  # Fast unequip for climbing
+			if current_weapon.get("current_stats") != null:
+				unequip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+			_play_unequip_animation(current_weapon, unequip_time)
 
 	# Preserve horizontal momentum
 	velocity.x *= CLIMB_MOMENTUM_RETENTION
@@ -3407,6 +3626,49 @@ func _finish_mantle():
 	collision_layer = 1
 	collision_mask = 1
 
+	# Re-equip weapon if it was hidden from climbing
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null and not weapons[current_weapon_index].visible:
+			var current_weapon = weapons[current_weapon_index]
+			var equip_time = 0.2
+			if current_weapon.get("current_stats") != null:
+				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+			current_weapon.visible = true
+			_play_equip_animation(current_weapon, equip_time)
+
+	# Safety check: If we ended up stuck under something, find the surface above and teleport on top
+	var space_state = get_world_3d().direct_space_state
+
+	# Cast upward from player position to detect ceiling
+	var ray_start = global_position + Vector3.UP * 0.5
+	var ray_end = global_position + Vector3.UP * 3.0
+
+	var ceiling_query = PhysicsRayQueryParameters3D.create(ray_start, ray_end)
+	ceiling_query.exclude = [self]
+	ceiling_query.collision_mask = 1
+
+	var ceiling_result = space_state.intersect_ray(ceiling_query)
+
+	if not ceiling_result.is_empty():
+		var ceiling_distance = ceiling_result.position.y - global_position.y
+
+		# If ceiling is very close (less than player height), we're stuck under something
+		if ceiling_distance < NORMAL_HEIGHT * 0.8:
+			# Cast DOWN from above the ceiling to find the top surface
+			var top_search_start = ceiling_result.position + Vector3.UP * 2.0
+			var top_search_end = ceiling_result.position + Vector3.DOWN * 0.5
+
+			var top_query = PhysicsRayQueryParameters3D.create(top_search_start, top_search_end)
+			top_query.exclude = [self]
+			top_query.collision_mask = 1
+
+			var top_result = space_state.intersect_ray(top_query)
+
+			if not top_result.is_empty() and top_result.normal.y > 0.7:
+				# Found top surface - teleport player on top
+				global_position.y = top_result.position.y
+				print("Mantle correction: teleported to top of surface at Y=", top_result.position.y)
+
 	# Stop all momentum from the mantle push
 	velocity = Vector3.ZERO
 
@@ -3523,6 +3785,16 @@ func _cancel_climb():
 	# Bounce player back away from wall while preserving horizontal momentum
 	movement_state = MovementState.AIRBORNE
 
+	# Re-equip weapon immediately when stopping climb
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			var equip_time = 0.2
+			if current_weapon.get("current_stats") != null:
+				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+			current_weapon.visible = true
+			_play_equip_animation(current_weapon, equip_time)
+
 	# Add upward impulse
 	velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
 
@@ -3541,6 +3813,16 @@ func _fall_off_wall():
 
 	climb_in_progress = false
 	climb_requires_input = false
+
+	# Re-equip weapon immediately when stopping climb
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			var equip_time = 0.2
+			if current_weapon.get("current_stats") != null:
+				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+			current_weapon.visible = true
+			_play_equip_animation(current_weapon, equip_time)
 
 	# Just transition to airborne - preserve current velocity
 	movement_state = MovementState.AIRBORNE

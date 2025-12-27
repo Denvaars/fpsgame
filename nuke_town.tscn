@@ -168,6 +168,15 @@ shape = SubResource("BoxShape3D_hblxe")
 [node name="block" type="MeshInstance3D" parent="Platform4"]
 mesh = SubResource("BoxMesh_hblxe")
 
+[node name="Platform6" type="StaticBody3D" parent="."]
+transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 19.132038, 3.813599, -33.348)
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="Platform6"]
+shape = SubResource("BoxShape3D_hblxe")
+
+[node name="block" type="MeshInstance3D" parent="Platform6"]
+mesh = SubResource("BoxMesh_hblxe")
+
 [node name="Platform5" type="StaticBody3D" parent="."]
 transform = Transform3D(3, 0, 0, 0, 0.5, 0, 0, 0, 3, 22.007, 3.5, -37.171)
 

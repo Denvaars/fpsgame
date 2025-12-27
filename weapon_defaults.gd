@@ -50,7 +50,7 @@ static func create_ar15_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.8
 
 	# Mobility
@@ -119,7 +119,7 @@ static func create_qbz_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.8
 
 	# Mobility
@@ -192,7 +192,7 @@ static func create_lmg_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 3
 
 	# Mobility
@@ -294,7 +294,7 @@ static func create_ak47_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 20.0
 	stats.sprint_to_fire_time = 0.25
-	stats.weapon_swap_speed = 0.6
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.0
 
 	# Mobility
@@ -362,7 +362,7 @@ static func create_test_ar15_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.8
 
 	# Mobility
@@ -468,7 +468,7 @@ static func create_striker_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.8
 
 	# Mobility
@@ -543,7 +543,7 @@ static func create_scorpion_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.8
 
 	# Mobility
@@ -618,7 +618,7 @@ static func create_mac_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 15.0
 	stats.sprint_to_fire_time = 0.2
-	stats.weapon_swap_speed = 0.5
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.8
 
 	# Mobility
@@ -720,7 +720,7 @@ static func create_pump_shotgun_config() -> WeaponConfig:
 	# Handling - Slow and heavy
 	stats.ads_speed = 12.0  # Slower ADS
 	stats.sprint_to_fire_time = 0.35  # Slow to ready
-	stats.weapon_swap_speed = 0.7  # Slow swap
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.5  # Shell-by-shell reload
 
 	# Mobility - Heavy weapon
@@ -850,7 +850,7 @@ static func create_rapid_shotgun_config() -> WeaponConfig:
 	# Handling - Slow and heavy
 	stats.ads_speed = 12.0  # Slower ADS
 	stats.sprint_to_fire_time = 0.35  # Slow to ready
-	stats.weapon_swap_speed = 0.7  # Slow swap
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.5  # Shell-by-shell reload
 
 	# Mobility - Heavy weapon
@@ -947,7 +947,7 @@ static func create_revolver_config() -> WeaponConfig:
 	# Handling - Quick sidearm
 	stats.ads_speed = 18.0  # Fast ADS for a pistol
 	stats.sprint_to_fire_time = 0.15
-	stats.weapon_swap_speed = 0.3  # Very fast swap
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.2
 
 	# Mobility - Lightweight sidearm
@@ -1030,7 +1030,7 @@ static func create_cappa_config() -> WeaponConfig:
 	# Handling - Quick sidearm
 	stats.ads_speed = 18.0  # Fast ADS for a pistol
 	stats.sprint_to_fire_time = 0.15
-	stats.weapon_swap_speed = 0.3  # Very fast swap
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.2
 
 	# Mobility - Lightweight sidearm
@@ -1123,7 +1123,7 @@ static func create_m4a1_config() -> WeaponConfig:
 	# Handling
 	stats.ads_speed = 16.0  # Higher = faster ADS
 	stats.sprint_to_fire_time = 0.18
-	stats.weapon_swap_speed = 0.45
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 1.6
 
 	# Mobility
@@ -1193,7 +1193,7 @@ static func create_spr_config() -> WeaponConfig:
 	# Handling - Slow and heavy
 	stats.ads_speed = 10.0  # Slower ADS
 	stats.sprint_to_fire_time = 0.35
-	stats.weapon_swap_speed = 0.8
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.5  # Long reload
 
 	# Mobility - Heavy sniper
@@ -1281,7 +1281,7 @@ static func create_heavy_sniper_config() -> WeaponConfig:
 	# Handling - Slow and heavy
 	stats.ads_speed = 10.0  # Slower ADS
 	stats.sprint_to_fire_time = 0.35
-	stats.weapon_swap_speed = 0.8
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.5  # Long reload
 
 	# Mobility - Heavy sniper
@@ -1379,7 +1379,7 @@ static func create_dmr_config() -> WeaponConfig:
 	# Handling - Slow and heavy
 	stats.ads_speed = 10.0  # Slower ADS
 	stats.sprint_to_fire_time = 0.35
-	stats.weapon_swap_speed = 0.8
+	stats.weapon_swap_speed = 0.35
 	stats.reload_time = 2.5  # Long reload
 
 	# Mobility - Heavy sniper

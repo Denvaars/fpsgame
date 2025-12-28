@@ -35,6 +35,7 @@ const JUMP_RECOVERY_TIME = 0.8
 # Coyote time - grace period for jumping after leaving platform
 const COYOTE_TIME = 0.15  # 150ms window to jump after leaving ground
 const MANTLE_COYOTE_TIME = 0.2  # 200ms window to mantle after leaving range
+const MANTLE_COOLDOWN = 0.5  # Cooldown after completing a mantle
 #endregion
 
 #region STANCE CONSTANTS
@@ -296,6 +297,7 @@ var climb_start_rotation = 0.0  # Store rotation when climb started for look ang
 var climb_direction = Vector3.ZERO  # Store the forward direction when climb started
 var mantle_ledge_position = Vector3.ZERO  # Store ledge position for dynamic mantle check
 var mantle_phase = 0  # 0 = not mantling, 1 = moving up, 2 = moving forward
+var time_since_last_mantle = MANTLE_COOLDOWN  # Track time since last mantle completed
 #endregion
 
 #region ABILITY SYSTEM VARIABLES
@@ -327,6 +329,7 @@ var phase_cooldown = 0.0  # Cooldown timer
 var weapons = []  # Array of 3 weapon slots: [Primary, Secondary, Sidearm]
 var current_weapon_index = 0
 var is_swapping_weapon = false  # Track if weapon swap is in progress
+var weapon_anim_tween: Tween = null  # Track active weapon animation tween
 var nearby_weapons = []
 var weapon_pickup_scene = preload("res://weapon_pickup.tscn")
 var inventory_open = false
@@ -762,6 +765,7 @@ func _process_player_movement(delta):
 func _update_timers(delta):
 	"""Update all time-based counters"""
 	time_since_last_jump += delta
+	time_since_last_mantle += delta
 
 	# Reset jump fatigue after recovery time
 	if time_since_last_jump >= JUMP_RECOVERY_TIME:
@@ -1628,43 +1632,72 @@ func switch_weapon(weapon_index: int):
 
 func _play_unequip_animation(weapon: Node3D, duration: float):
 	"""Animate weapon going down and rotating away"""
+	# Kill any existing weapon animation
+	if weapon_anim_tween and weapon_anim_tween.is_valid():
+		weapon_anim_tween.kill()
+
 	# Store current transform
 	var start_pos = weapon.position
 	var start_rot = weapon.rotation
 
-	var tween = create_tween()
-	tween.set_parallel(true)
-	tween.set_ease(Tween.EASE_IN)
-	tween.set_trans(Tween.TRANS_QUAD)
+	weapon_anim_tween = create_tween()
+	weapon_anim_tween.set_parallel(true)
+	weapon_anim_tween.set_ease(Tween.EASE_IN)
+	weapon_anim_tween.set_trans(Tween.TRANS_QUAD)
 
 	# Move weapon down from current position
-	tween.tween_property(weapon, "position", start_pos + Vector3(0, -0.6, 0), duration)
+	weapon_anim_tween.tween_property(weapon, "position", start_pos + Vector3(0, -0.6, 0), duration)
 	# Rotate weapon to point down (negative pitch = point down)
-	tween.tween_property(weapon, "rotation", start_rot + Vector3(deg_to_rad(-60), 0, 0), duration)
+	weapon_anim_tween.tween_property(weapon, "rotation", start_rot + Vector3(deg_to_rad(-60), 0, 0), duration)
 
 	# Hide weapon when animation completes
-	tween.finished.connect(func(): weapon.visible = false)
+	weapon_anim_tween.finished.connect(func(): weapon.visible = false)
 
 func _play_equip_animation(weapon: Node3D, duration: float):
 	"""Animate weapon coming up from below"""
-	# Get weapon's HIP_POSITION (default hold position)
-	var hip_position = Vector3(0.3, -0.2, -0.4)  # Default
-	if weapon.get("HIP_POSITION") != null:
-		hip_position = weapon.HIP_POSITION
+	# Kill any existing weapon animation
+	if weapon_anim_tween and weapon_anim_tween.is_valid():
+		weapon_anim_tween.kill()
 
-	# Start position: below hip position, pointing down
-	weapon.position = hip_position + Vector3(0, -0.6, 0)
+	# Determine target position based on player state
+	var target_position = Vector3(0.3, -0.2, -0.4)  # Default hip position
+	var target_rotation = Vector3.ZERO  # Default neutral rotation
+
+	# Check if sprinting - equip directly to sprint position
+	if is_tactical_sprinting:
+		# Equip to tactical sprint position
+		if weapon.get("TAC_SPRINT_POSITION") != null:
+			target_position = weapon.TAC_SPRINT_POSITION
+		if weapon.get("TAC_SPRINT_ROTATION") != null:
+			# Convert degrees to radians
+			var rot_deg = weapon.TAC_SPRINT_ROTATION
+			target_rotation = Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z))
+	elif is_sprinting:
+		# Equip to sprint position
+		if weapon.get("SPRINT_POSITION") != null:
+			target_position = weapon.SPRINT_POSITION
+		if weapon.get("SPRINT_ROTATION") != null:
+			# Convert degrees to radians
+			var rot_deg = weapon.SPRINT_ROTATION
+			target_rotation = Vector3(deg_to_rad(rot_deg.x), deg_to_rad(rot_deg.y), deg_to_rad(rot_deg.z))
+	else:
+		# Normal equip to hip position
+		if weapon.get("HIP_POSITION") != null:
+			target_position = weapon.HIP_POSITION
+
+	# Start position: below target position, pointing down
+	weapon.position = target_position + Vector3(0, -0.6, 0)
 	weapon.rotation = Vector3(deg_to_rad(-60), 0, 0)  # Pitched down 60 degrees
 
-	var tween = create_tween()
-	tween.set_parallel(true)
-	tween.set_ease(Tween.EASE_OUT)
-	tween.set_trans(Tween.TRANS_QUAD)
+	weapon_anim_tween = create_tween()
+	weapon_anim_tween.set_parallel(true)
+	weapon_anim_tween.set_ease(Tween.EASE_OUT)
+	weapon_anim_tween.set_trans(Tween.TRANS_QUAD)
 
-	# Move to hip position (weapon system will handle fine positioning)
-	tween.tween_property(weapon, "position", hip_position, duration)
-	# Rotate to neutral
-	tween.tween_property(weapon, "rotation", Vector3.ZERO, duration)
+	# Move to target position
+	weapon_anim_tween.tween_property(weapon, "position", target_position, duration)
+	# Rotate to target rotation
+	weapon_anim_tween.tween_property(weapon, "rotation", target_rotation, duration)
 
 func drop_current_weapon():
 	"""Drop currently equipped weapon into the world"""
@@ -3058,10 +3091,117 @@ func _initiate_auto_step(ledge_position: Vector3):
 	# Small upward velocity boost to clear edge smoothly
 	velocity.y = max(velocity.y, 2.0)
 
+func _validate_ledge_surface(ledge_position: Vector3) -> bool:
+	"""Verify a ledge position has a valid upward-facing surface"""
+	var space_state = get_world_3d().direct_space_state
+
+	# Cast downward from slightly above the ledge to check the surface
+	var check_start = ledge_position + Vector3.UP * 0.2
+	var check_end = ledge_position + Vector3.DOWN * 0.3
+
+	var ray_query = PhysicsRayQueryParameters3D.create(check_start, check_end)
+	ray_query.exclude = [self]
+	ray_query.collision_mask = 1
+
+	var result = space_state.intersect_ray(ray_query)
+	if result.is_empty():
+		# No surface found at ledge position
+		return false
+
+	# Check if the surface is upward-facing
+	if result.normal.y < 0.5:
+		# Not upward-facing (could be upside-down, wall, etc.)
+		return false
+
+	return true
+
+func _find_alternative_ledge_above(blocked_ledge: Vector3) -> Vector3:
+	"""Search upward from a blocked ledge to find alternative valid ledges"""
+	var space_state = get_world_3d().direct_space_state
+	var feet_height = global_position.y - NORMAL_HEIGHT / 2.0
+	var head_height = global_position.y + NORMAL_HEIGHT / 2.0
+	var max_search_height = head_height + MANTLE_RANGE_ABOVE_HEAD
+
+	# Search upward from the blocked ledge position
+	var search_start = blocked_ledge.y + 0.3  # Start slightly above blocked ledge
+	var search_increment = 0.2  # Check every 20cm
+
+	# Get horizontal direction toward the blocked ledge
+	var horizontal_dir = Vector3(blocked_ledge.x - global_position.x, 0, blocked_ledge.z - global_position.z).normalized()
+
+	for i in range(int((max_search_height - search_start) / search_increment)):
+		var test_height = search_start + (i * search_increment)
+
+		# Skip if above max mantle range
+		if test_height > max_search_height:
+			break
+
+		# Cast forward at this height to find surfaces
+		var test_origin = global_position + Vector3(0, test_height - global_position.y, 0)
+		var test_end = test_origin + horizontal_dir * 2.0
+
+		var ray_query = PhysicsRayQueryParameters3D.create(test_origin, test_end)
+		ray_query.exclude = [self]
+		ray_query.collision_mask = 1
+
+		var result = space_state.intersect_ray(ray_query)
+		if not result.is_empty():
+			# Found a surface - check if it's a valid ledge
+			var ledge_candidate = _find_ledge_from_wall_hit(
+				result.position,
+				result.normal,
+				feet_height,
+				max_search_height,
+				space_state
+			)
+
+			if ledge_candidate != Vector3.ZERO:
+				# Check that this ledge is above the blocked one
+				if ledge_candidate.y > blocked_ledge.y + 0.5:
+					return ledge_candidate
+
+	return Vector3.ZERO
+
 func _is_mantle_path_clear(ledge_position: Vector3) -> bool:
 	"""Check if there's enough clearance to mantle without getting stuck"""
-	# TODO: Physics queries aren't detecting obstacles for some reason
-	# For now, just allow all mantles - we'll fix this later
+	var space_state = get_world_3d().direct_space_state
+
+	# Check 1: Verify no bottom surface between player and ledge
+	var chest_height = global_position + Vector3(0, NORMAL_HEIGHT * 0.3, 0)
+	var upward_ray = PhysicsRayQueryParameters3D.create(chest_height, ledge_position)
+	upward_ray.exclude = [self]
+	upward_ray.collision_mask = 1
+
+	var upward_result = space_state.intersect_ray(upward_ray)
+	if not upward_result.is_empty():
+		var hit_distance = chest_height.distance_to(upward_result.position)
+		var ledge_distance = chest_height.distance_to(ledge_position)
+
+		# If we hit something before the ledge
+		if hit_distance < ledge_distance - 0.3:
+			# Check if it's a bottom surface (downward normal)
+			if upward_result.normal.y < -0.4:
+				# Hitting the underside of something - reject
+				return false
+
+	# Check 2: Verify there's standing room at the ledge destination
+	var landing_check_start = ledge_position + Vector3.UP * 0.5
+	var landing_check_end = ledge_position + Vector3.DOWN * 1.5
+
+	var landing_ray = PhysicsRayQueryParameters3D.create(landing_check_start, landing_check_end)
+	landing_ray.exclude = [self]
+	landing_ray.collision_mask = 1
+
+	var landing_result = space_state.intersect_ray(landing_ray)
+	if landing_result.is_empty():
+		# No ground at the landing spot - reject
+		return false
+
+	# Must have an upward-facing surface (lenient - allows angled surfaces)
+	if landing_result.normal.y < 0.4:
+		# Not a valid floor surface
+		return false
+
 	return true
 
 func _handle_climb_system(delta):
@@ -3095,13 +3235,29 @@ func _handle_climb_system(delta):
 	if not Input.is_action_just_pressed("jump"):
 		return
 
+	# Check mantle cooldown
+	if time_since_last_mantle < MANTLE_COOLDOWN:
+		return
+
 	# First check if there's a ledge in mantle range (feet to head+0.25m)
 	var ledge = _find_ledge_in_mantle_range()
 	if ledge != Vector3.ZERO:
-		# Check if path is clear before mantling
-		if _is_mantle_path_clear(ledge):
+		# Verify the ledge itself has a valid upward-facing surface
+		if not _validate_ledge_surface(ledge):
+			# Invalid ledge (upside-down or no surface) - skip it
+			pass
+		elif _is_mantle_path_clear(ledge):
+			# Valid ledge and clear path
 			_initiate_fast_mantle(ledge)
 			return
+		else:
+			# Valid ledge but path blocked - search upward for alternatives
+			var alternative_ledge = _find_alternative_ledge_above(ledge)
+			if alternative_ledge != Vector3.ZERO:
+				# Found a valid alternative ledge higher up
+				if _validate_ledge_surface(alternative_ledge) and _is_mantle_path_clear(alternative_ledge):
+					_initiate_fast_mantle(alternative_ledge)
+					return
 
 	# Mantle coyote time - allow mantle if we were recently in range
 	if time_since_ledge_in_range <= MANTLE_COYOTE_TIME and last_valid_ledge != Vector3.ZERO:
@@ -3159,6 +3315,17 @@ func _update_active_climb():
 		climb_in_progress = false
 		movement_state = MovementState.AIRBORNE
 
+		# Re-equip weapon immediately when hitting ceiling (force visible and re-equip)
+		if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+			if weapons[current_weapon_index] != null:
+				var current_weapon = weapons[current_weapon_index]
+				# Force visible immediately to cancel any unequip animation
+				current_weapon.visible = true
+				var equip_time = 0.2
+				if current_weapon.get("current_stats") != null:
+					equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+				_play_equip_animation(current_weapon, equip_time)
+
 		velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
 
 		var bounce_dir = climb_wall_normal.normalized()
@@ -3177,6 +3344,17 @@ func _update_active_climb():
 			# Path blocked - bounce player back like when releasing climb
 			climb_in_progress = false
 			movement_state = MovementState.AIRBORNE
+
+			# Re-equip weapon immediately when mantle path is blocked (force visible and re-equip)
+			if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+				if weapons[current_weapon_index] != null:
+					var current_weapon = weapons[current_weapon_index]
+					# Force visible immediately to cancel any unequip animation
+					current_weapon.visible = true
+					var equip_time = 0.2
+					if current_weapon.get("current_stats") != null:
+						equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+					_play_equip_animation(current_weapon, equip_time)
 
 			# Add upward impulse
 			velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
@@ -3429,10 +3607,62 @@ func _find_ledge_in_mantle_range() -> Vector3:
 			# No valid top surface found - can't mantle
 			return Vector3.ZERO
 
-	# Nothing above - this IS the top edge, use it
+	# Nothing above - this IS the top edge
+	# FINAL CHECK: Verify player can reach this ledge from below
+	# Cast from player position toward ledge to ensure no obstruction
+	var player_center = global_position
+	var to_ledge_dir = (best_ledge.position - player_center).normalized()
+	var distance_to_ledge = player_center.distance_to(best_ledge.position)
+
+	var obstruction_check = PhysicsRayQueryParameters3D.create(
+		player_center,
+		best_ledge.position
+	)
+	obstruction_check.exclude = [self]
+	obstruction_check.collision_mask = 1
+
+	var obstruction_result = space_state.intersect_ray(obstruction_check)
+	if not obstruction_result.is_empty():
+		# Something is blocking the path to the ledge
+		# Check if it's the ledge itself or something in the way
+		var hit_distance = player_center.distance_to(obstruction_result.position)
+		if hit_distance < distance_to_ledge - 0.2:  # Hit something before reaching ledge
+			# Check if we hit a bottom surface (blocking from below) - strict check
+			if obstruction_result.normal.y < -0.2:
+				# Hit the underside of something - reject this mantle
+				return Vector3.ZERO
+
+	# FINAL VALIDATION: Cast straight down from ledge to verify it's a top surface
+	var final_check_start = best_ledge.position + Vector3.UP * 0.1
+	var final_check_end = best_ledge.position + Vector3.DOWN * 0.2
+
+	var final_ray = PhysicsRayQueryParameters3D.create(final_check_start, final_check_end)
+	final_ray.exclude = [self]
+	final_ray.collision_mask = 1
+
+	var final_result = space_state.intersect_ray(final_ray)
+	if not final_result.is_empty():
+		# Check if this surface is upward-facing
+		if final_result.normal.y < 0.5:
+			# Not a valid top surface - reject
+			return Vector3.ZERO
+	else:
+		# No surface found at ledge - reject
+		return Vector3.ZERO
+
 	return best_ledge.position
 
 func _find_ledge_from_wall_hit(wall_hit_point: Vector3, wall_normal: Vector3, feet_height: float, mantle_max_height: float, space_state: PhysicsDirectSpaceState3D) -> Vector3:
+	# FIRST: Check if we hit a bottom surface - reject immediately
+	# This prevents mantling onto the underside of floating platforms
+	if wall_normal.y < -0.3:  # Normal pointing significantly downward = bottom surface
+		return Vector3.ZERO
+
+	# SECOND: If hit point is above player's head, reject it
+	# This prevents mantling when we bump into the bottom of overhead platforms
+	var head_height = global_position.y + NORMAL_HEIGHT / 2.0
+	if wall_hit_point.y > head_height + 0.5:  # Hit point is well above head
+		return Vector3.ZERO
 
 	# Check for floating platform by casting downward from multiple positions
 	# This catches platforms even when we hit them at angles/edges
@@ -3464,6 +3694,11 @@ func _find_ledge_from_wall_hit(wall_hit_point: Vector3, wall_normal: Vector3, fe
 			if down_result.normal.y > 0.7:  # It's a horizontal top surface
 				var ledge_height = down_result.position.y
 				if ledge_height >= feet_height and ledge_height <= mantle_max_height:
+					# Additional check: ensure we're approaching from below, not from underneath
+					# If the original hit point is above this ledge, we're hitting from below (bad)
+					if wall_hit_point.y < ledge_height - 0.2:
+						# We hit something below the ledge top - likely the underside
+						return Vector3.ZERO
 					# Found a valid platform top - return it
 					return down_result.position
 
@@ -3621,6 +3856,7 @@ func _finish_mantle():
 	"""
 	mantle_phase = 0
 	climb_in_progress = false
+	time_since_last_mantle = 0.0  # Reset cooldown
 
 	# Re-enable collision
 	collision_layer = 1
@@ -3685,6 +3921,17 @@ func _on_optimistic_climb_finished():
 	climb_in_progress = false
 
 	movement_state = MovementState.AIRBORNE
+
+	# Re-equip weapon immediately when climb time runs out (force visible and re-equip)
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			# Force visible immediately to cancel any unequip animation
+			current_weapon.visible = true
+			var equip_time = 0.2
+			if current_weapon.get("current_stats") != null:
+				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+			_play_equip_animation(current_weapon, equip_time)
 
 	# Add upward impulse (current velocity.y is the climb speed, replace with bounce)
 	velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE
@@ -3785,14 +4032,15 @@ func _cancel_climb():
 	# Bounce player back away from wall while preserving horizontal momentum
 	movement_state = MovementState.AIRBORNE
 
-	# Re-equip weapon immediately when stopping climb
+	# Re-equip weapon immediately when stopping climb (force visible and re-equip)
 	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
 		if weapons[current_weapon_index] != null:
 			var current_weapon = weapons[current_weapon_index]
+			# Force visible immediately to cancel any unequip animation
+			current_weapon.visible = true
 			var equip_time = 0.2
 			if current_weapon.get("current_stats") != null:
 				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
-			current_weapon.visible = true
 			_play_equip_animation(current_weapon, equip_time)
 
 	# Add upward impulse
@@ -3814,14 +4062,15 @@ func _fall_off_wall():
 	climb_in_progress = false
 	climb_requires_input = false
 
-	# Re-equip weapon immediately when stopping climb
+	# Re-equip weapon immediately when stopping climb (force visible and re-equip)
 	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
 		if weapons[current_weapon_index] != null:
 			var current_weapon = weapons[current_weapon_index]
+			# Force visible immediately to cancel any unequip animation
+			current_weapon.visible = true
 			var equip_time = 0.2
 			if current_weapon.get("current_stats") != null:
 				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
-			current_weapon.visible = true
 			_play_equip_animation(current_weapon, equip_time)
 
 	# Just transition to airborne - preserve current velocity
@@ -3860,6 +4109,17 @@ func _on_rejection_climb_finished():
 
 	# Now bounce back away from wall while preserving momentum
 	movement_state = MovementState.AIRBORNE
+
+	# Re-equip weapon immediately when kicked off from head bump (force visible and re-equip)
+	if current_weapon_index >= 0 and current_weapon_index < weapons.size():
+		if weapons[current_weapon_index] != null:
+			var current_weapon = weapons[current_weapon_index]
+			# Force visible immediately to cancel any unequip animation
+			current_weapon.visible = true
+			var equip_time = 0.2
+			if current_weapon.get("current_stats") != null:
+				equip_time = current_weapon.current_stats.weapon_swap_speed * 0.3
+			_play_equip_animation(current_weapon, equip_time)
 
 	# Add upward impulse
 	velocity.y = CLIMB_REJECT_VERTICAL_IMPULSE

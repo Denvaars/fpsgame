@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://molotov_lethal"]
+
+[ext_resource type="Script" path="res://molotov.gd" id="1_molotov"]
+
+[node name="Molotov" type="RigidBody3D"]
+script = ExtResource("1_molotov")

@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://sticky_grenade_lethal"]
+
+[ext_resource type="Script" path="res://sticky_grenade.gd" id="1_sticky"]
+
+[node name="StickyGrenade" type="RigidBody3D"]
+script = ExtResource("1_sticky")

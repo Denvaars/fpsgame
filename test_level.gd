@@ -9,12 +9,21 @@ extends Node3D
 
 @onready var players_container = $Players
 @onready var spawn_points = $SpawnPoints
+@onready var gunfight_manager = $GunfightManager
 
 func _ready():
 	print("=== TEST LEVEL READY ===")
-	print("Is server: ", multiplayer.is_server())
-	print("My ID: ", multiplayer.get_unique_id())
-	print("Connected peers: ", multiplayer.get_peers())
+	print("Network type: ", "Steam" if MultiplayerManager.current_network_type == MultiplayerManager.NetworkType.STEAM else "ENet")
+	print("Is server: ", MultiplayerManager.is_server())
+	print("Is hosting: ", MultiplayerManager.is_hosting)
+
+	# Print ID based on network type
+	if MultiplayerManager.current_network_type == MultiplayerManager.NetworkType.STEAM:
+		print("My Steam ID: ", SteamManager.get_steam_id())
+		print("Registered players: ", MultiplayerManager.players.keys())
+	else:
+		print("My peer ID: ", multiplayer.get_unique_id())
+		print("Connected peers: ", multiplayer.get_peers())
 
 	# Set up multiplayer manager
 	MultiplayerManager.set_player_scene(player_scene)
@@ -22,6 +31,11 @@ func _ready():
 
 	print("Players container: ", players_container)
 	print("Spawn points: ", spawn_points.get_children())
+
+	# Setup gunfight manager
+	if gunfight_manager:
+		gunfight_manager.setup(self, players_container)
+		print("[GUNFIGHT] Manager setup complete")
 
 	# Add all spawn points to "spawn_points" group
 	for spawn_point in spawn_points.get_children():
@@ -34,35 +48,69 @@ func _ready():
 	# Small delay to ensure network is ready
 	await get_tree().create_timer(0.1).timeout
 
-	# Spawn local player immediately
-	print(">>> Spawning local player: ", multiplayer.get_unique_id())
-	_spawn_player(multiplayer.get_unique_id())
-
-	# If we're the server, also spawn any connected clients
-	if multiplayer.is_server():
-		for peer_id in multiplayer.get_peers():
-			print(">>> Spawning existing client: ", peer_id)
-			_spawn_player(peer_id)
+	# Spawn players based on network type
+	print(">>> Spawning all registered players...")
+	if MultiplayerManager.current_network_type == MultiplayerManager.NetworkType.STEAM:
+		# For Steam: Use registered players dictionary (Steam IDs)
+		for player_id in MultiplayerManager.players.keys():
+			print("  → Spawning player: ", player_id, " (", MultiplayerManager.players[player_id].name, ")")
+			_spawn_player(player_id)
 	else:
-		# If we're a client, also spawn the host (ID 1)
-		print(">>> Client spawning host player (ID 1)")
-		_spawn_player(1)
+		# For ENet: Use multiplayer peer system
+		# Spawn local player first
+		var local_peer_id = multiplayer.get_unique_id()
+		print("  → Spawning local player: ", local_peer_id)
+		_spawn_player(local_peer_id)
 
-		# And spawn any other connected clients
+		# Then spawn all connected remote peers
 		for peer_id in multiplayer.get_peers():
-			if peer_id != 1 and peer_id != multiplayer.get_unique_id():
-				print(">>> Spawning other client: ", peer_id)
-				_spawn_player(peer_id)
+			print("  → Spawning remote player: ", peer_id)
+			_spawn_player(peer_id)
 
 	print("=== LEVEL SETUP COMPLETE ===")
+	print("[GAMEMODE] Selected gamemode: ", GameManager.get_current_gamemode_name())
+	print("[GAMEMODE] Is gunfight: ", GameManager.is_gunfight())
+	print("[GAMEMODE] Is team based: ", GameManager.is_team_based())
+
+	# Start gunfight mode after a short delay (to ensure all players are spawned)
+	# For Steam: check is_hosting, for ENet: check is_server()
+	var should_start_match = false
+	if MultiplayerManager.current_network_type == MultiplayerManager.NetworkType.STEAM:
+		should_start_match = MultiplayerManager.is_hosting
+	else:
+		should_start_match = MultiplayerManager.is_server()
+
+	if GameManager.is_gunfight() and gunfight_manager and should_start_match:
+		print("[GUNFIGHT] Starting gunfight mode in 2 seconds...")
+		await get_tree().create_timer(2.0).timeout
+		_start_gunfight_match()
+	else:
+		print("[GAMEMODE] Playing as: ", GameManager.get_current_gamemode_name())
+
+func _start_gunfight_match():
+	"""Initialize and start a gunfight match"""
+	if not gunfight_manager:
+		return
+
+	print("[GUNFIGHT] Starting gunfight match...")
+
+	# Assign teams
+	gunfight_manager.assign_teams()
+
+	# Wait a moment for team assignments to sync
+	await get_tree().create_timer(0.5).timeout
+
+	# Start the match
+	gunfight_manager.start_match()
+
+	print("[GUNFIGHT] Match started!")
 
 func _on_player_connected(peer_id, player_info):
 	"""Called when a player connects"""
-	print("Level: Player ", peer_id, " connected, spawning...")
+	print("Level: Player ", peer_id, " (", player_info.name, ") connected, spawning...")
 
-	# Only server spawns players
-	if multiplayer.is_server():
-		_spawn_player_for_all.rpc(peer_id)
+	# Spawn the new player locally
+	_spawn_player(peer_id)
 
 func _on_player_disconnected(peer_id):
 	"""Called when a player disconnects"""

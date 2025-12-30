@@ -1,0 +1,6 @@
+[gd_scene load_steps=2 format=3 uid="uid://throwing_knife_lethal"]
+
+[ext_resource type="Script" path="res://throwing_knife.gd" id="1_knife"]
+
+[node name="ThrowingKnife" type="RigidBody3D"]
+script = ExtResource("1_knife")

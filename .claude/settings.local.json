@@ -14,7 +14,9 @@
       "Bash(del \"C:\\Users\\pleca\\AppData\\Roaming\\Godot\\app_userdata\\fpstest\\loadout.save\")",
       "Bash(del nul)",
       "Bash(rm:*)",
-      "Bash(git push:*)"
+      "Bash(git push:*)",
+      "Bash(powershell -Command:*)",
+      "Bash(tasklist:*)"
     ]
   }
 }

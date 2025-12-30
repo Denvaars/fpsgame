@@ -8,10 +8,11 @@ class_name WeaponStats
 
 #region CORE FIRING
 @export var damage: float = 20.0
-@export var fire_rate: float = 0.1  # Time between shots in seconds (hipfire)
+@export var fire_rate: float = 0.1  # Time between shots in seconds (hipfire) / cooldown after burst
 @export var ads_fire_rate_mult: float = 1.0  # Multiplier for fire_rate when ADS (1.0 = same, 2.0 = 2x slower when ADS)
 @export_enum("FULL_AUTO", "SEMI_AUTO", "BURST") var fire_type: String = "FULL_AUTO"
 @export var burst_count: int = 3  # Only used if fire_type is BURST
+@export var burst_fire_rate: float = 0.08  # Time between shots WITHIN a burst
 @export_enum("FULL_AUTO", "SEMI_AUTO", "BURST") var fire_mode: String = "FULL_AUTO"
 #endregion
 
@@ -85,6 +86,7 @@ func duplicate_stats() -> WeaponStats:
 	copy.ads_fire_rate_mult = ads_fire_rate_mult
 	copy.fire_type = fire_type
 	copy.burst_count = burst_count
+	copy.burst_fire_rate = burst_fire_rate
 	copy.fire_mode = fire_mode
 
 	# Ballistics

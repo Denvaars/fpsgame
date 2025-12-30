@@ -50,6 +50,22 @@ var time_since_last_shot: float = 0.0
 # Spread tracking
 var current_spread: float = 0.0
 
+# Melee charge attack (for knife)
+var is_charging_attack: bool = false
+var charge_start_time: float = 0.0
+var charge_duration: float = 0.0
+const MAX_CHARGE_TIME: float = 2.0  # 2 seconds to fully charge
+const MAX_CHARGE_DAMAGE: float = 125.0  # Maximum charged damage
+const MIN_CHARGE_DAMAGE: float = 58.0  # Minimum (uncharged) damage
+
+# Melee deflection (for katana)
+var is_deflecting: bool = false
+var deflection_start_time: float = 0.0
+var deflection_duration: float = 0.0
+var deflection_cooldown_remaining: float = 0.0
+const MAX_DEFLECTION_TIME: float = 3.0  # 3 seconds max deflection
+const DEFLECTION_COOLDOWN: float = 10.0  # 10 second cooldown
+
 # Attachment nodes
 var attachment_nodes: Dictionary = {}
 
@@ -58,6 +74,11 @@ var view_sway_intensity: float = 5.0  # Looking around tilt intensity
 var strafe_sway_intensity: float = -5  # Strafing movement intensity
 var shooting_recoil_visual_intensity: float = 2.0  # Visual shooting recoil intensity
 var ads_sway_multiplier: float = 0.2  # Sway intensity when aiming (0.0 - 1.0, lower = less sway)
+
+# Vertical velocity sway settings
+var vertical_sway_intensity: float = 1.5  # How much gun moves based on vertical velocity (multiplier)
+var vertical_sway_max: float = 0.08  # Maximum vertical offset from velocity
+var vertical_sway_velocity_scale: float = 20.0  # Velocity to reach max sway
 
 # Procedural animation state
 var previous_camera_rotation: Vector2 = Vector2.ZERO  # Previous camera rotation for view sway
@@ -726,6 +747,10 @@ func _process(delta):
 	# Update timers
 	time_since_shot += delta
 
+	# Tick down deflection cooldown
+	if deflection_cooldown_remaining > 0:
+		deflection_cooldown_remaining -= delta
+
 	# Update systems
 	_update_reload(delta)
 	_update_aiming()
@@ -827,9 +852,29 @@ func _update_procedural_animations(delta):
 	var target_shooting_offset = Vector3(0, 0, shooting_visual_recoil)
 	var target_shooting_tilt = Vector3(shooting_visual_recoil * -100.0, 0, 0)
 
+	# === VERTICAL VELOCITY SWAY ===
+	var target_vertical_offset = Vector3.ZERO
+	if player_node:
+		# Get vertical velocity (positive = going up, negative = falling down)
+		var vertical_velocity = player_node.velocity.y
+
+		# Normalize velocity to 0-1 range based on scale
+		var velocity_normalized = clamp(abs(vertical_velocity) / vertical_sway_velocity_scale, 0.0, 1.0)
+		var vertical_offset = velocity_normalized * vertical_sway_max
+
+		# Falling (negative velocity) → gun moves UP (positive Y offset)
+		# Rising (positive velocity) → gun moves DOWN (negative Y offset)
+		var direction = -sign(vertical_velocity)  # Invert: falling = up, rising = down
+
+		target_vertical_offset = Vector3(
+			0,
+			direction * vertical_offset * vertical_sway_intensity * sway_mult,
+			0
+		)
+
 	# === COMBINE ALL SWAY ===
 	var target_sway_rotation = target_view_tilt + target_strafe_tilt + target_shooting_tilt
-	var target_sway_position = target_strafe_offset + target_shooting_offset
+	var target_sway_position = target_strafe_offset + target_shooting_offset + target_vertical_offset
 
 	# Smooth interpolation
 	sway_rotation_offset = sway_rotation_offset.lerp(target_sway_rotation, 10.0 * delta)
@@ -918,6 +963,45 @@ func _handle_shooting():
 			(player_node.get("is_tactical_sprinting") and player_node.is_tactical_sprinting)
 		)
 
+	# Handle melee special abilities (right-click)
+	if current_stats.fire_type == "MELEE":
+		var weapon_id = weapon_config.weapon_id if weapon_config else ""
+
+		# KATANA: Deflection mode
+		if weapon_id == "katana":
+			if Input.is_action_pressed("aim") and deflection_cooldown_remaining <= 0:  # Right-click to deflect
+				if not is_deflecting:
+					is_deflecting = true
+					deflection_start_time = Time.get_ticks_msec() / 1000.0
+					print("[KATANA] Deflection activated!")
+				deflection_duration = (Time.get_ticks_msec() / 1000.0) - deflection_start_time
+
+				# End deflection after max duration
+				if deflection_duration >= MAX_DEFLECTION_TIME:
+					is_deflecting = false
+					deflection_cooldown_remaining = DEFLECTION_COOLDOWN
+					deflection_duration = 0.0
+					print("[KATANA] Deflection ended (max duration)")
+			elif is_deflecting:  # Released right-click early
+				is_deflecting = false
+				deflection_cooldown_remaining = DEFLECTION_COOLDOWN
+				deflection_duration = 0.0
+				print("[KATANA] Deflection ended (released) - Cooldown: ", DEFLECTION_COOLDOWN, "s")
+
+		# KNIFE: Charge attack
+		elif weapon_id == "knife":
+			if Input.is_action_pressed("aim"):  # Right-click to charge
+				if not is_charging_attack:
+					is_charging_attack = true
+					charge_start_time = Time.get_ticks_msec() / 1000.0
+				charge_duration = (Time.get_ticks_msec() / 1000.0) - charge_start_time
+				charge_duration = min(charge_duration, MAX_CHARGE_TIME)
+			elif is_charging_attack:  # Released right-click
+				# Execute charged attack
+				_melee_attack_charged(charge_duration)
+				is_charging_attack = false
+				charge_duration = 0.0
+
 	# Determine shoot input based on fire mode
 	var shoot_input = false
 	match current_stats.fire_type:
@@ -927,6 +1011,8 @@ func _handle_shooting():
 			shoot_input = Input.is_action_just_pressed("shoot") or burst_shots_remaining > 0
 		"FULL_AUTO":
 			shoot_input = Input.is_action_pressed("shoot")
+		"MELEE":
+			shoot_input = Input.is_action_just_pressed("shoot") and not is_charging_attack
 
 	var wants_to_shoot = (
 		shoot_input and
@@ -945,6 +1031,11 @@ func shoot():
 	if player_node and player_node.has_method("_cancel_plate_heal"):
 		player_node._cancel_plate_heal()
 
+	# Handle melee attacks differently
+	if current_stats.fire_type == "MELEE":
+		_melee_attack()
+		return
+
 	# Check ammo
 	if current_ammo <= 0:
 		return
@@ -954,17 +1045,42 @@ func shoot():
 	if is_aiming:
 		actual_fire_rate *= current_stats.ads_fire_rate_mult
 
-	if time_since_shot < actual_fire_rate:
-		return
+	# For burst fire, use burst_timer for follow-up shots, time_since_shot for initial shot
+	if current_stats.fire_type == "BURST":
+		if burst_shots_remaining > 0:
+			# Currently in a burst - check burst_fire_rate for next shot
+			if burst_timer < current_stats.burst_fire_rate:
+				return
+		else:
+			# Starting a new burst - check fire_rate cooldown
+			if time_since_shot < actual_fire_rate:
+				return
+	else:
+		# Non-burst weapons use time_since_shot
+		if time_since_shot < actual_fire_rate:
+			return
 
 	# Fire bullet
-	time_since_shot = 0.0
 	time_since_last_shot = 0.0
 	current_ammo -= 1
 
 	# Handle burst fire
-	if current_stats.fire_type == "BURST" and burst_shots_remaining == 0:
-		burst_shots_remaining = current_stats.burst_count - 1
+	if current_stats.fire_type == "BURST":
+		if burst_shots_remaining == 0:
+			# Starting a new burst
+			burst_shots_remaining = current_stats.burst_count - 1
+			burst_timer = 0.0
+			time_since_shot = 0.0  # Only reset cooldown when starting new burst
+		else:
+			# Firing a follow-up burst shot
+			burst_timer = 0.0
+			burst_shots_remaining -= 1
+			# Only reset time_since_shot after the LAST burst shot
+			if burst_shots_remaining == 0:
+				time_since_shot = 0.0
+	else:
+		# Non-burst weapons reset time_since_shot every shot
+		time_since_shot = 0.0
 
 	# Apply recoil
 	_apply_recoil()
@@ -985,11 +1101,9 @@ func shoot():
 	current_spread = min(current_spread + current_stats.spread_growth_rate, current_stats.max_spread)
 
 func _update_burst_fire(delta):
+	# Just increment the burst timer - the counter is managed in shoot()
 	if burst_shots_remaining > 0:
 		burst_timer += delta
-		if burst_timer >= current_stats.fire_rate:
-			burst_timer = 0.0
-			burst_shots_remaining -= 1
 
 func _apply_recoil():
 	var recoil_multiplier = 1.0 if is_aiming else 0.5
@@ -1144,6 +1258,9 @@ func _spawn_projectile(start_pos: Vector3, direction: Vector3):
 	var pellet_count = current_stats.pellet_count if current_stats.pellet_count > 0 else 1
 	var projectile_damage = current_stats.damage / float(pellet_count)
 
+	# Get weapon display name
+	var wpn_name = weapon_config.weapon_id if weapon_config else "Unknown"
+
 	projectile.setup(
 		start_pos,
 		direction,
@@ -1158,7 +1275,8 @@ func _spawn_projectile(start_pos: Vector3, direction: Vector3):
 		ammo_type_id,
 		current_stats.armor_damage_mult,
 		current_stats.health_damage_mult,
-		current_stats.headshot_mult
+		current_stats.headshot_mult,
+		wpn_name
 	)
 
 	# Spawn tracer for local player only (visual projectile from muzzle)
@@ -1174,6 +1292,138 @@ func _spawn_projectile(start_pos: Vector3, direction: Vector3):
 		_spawn_tracer(muzzle_pos, tracer_direction)
 
 	print("[PROJECTILE] Spawned with velocity ", current_stats.bullet_velocity, " m/s, drop ", current_stats.bullet_drop, " m/s^2")
+
+func _melee_attack():
+	"""Perform a melee attack using raycast"""
+	# Check attack rate
+	if time_since_shot < current_stats.fire_rate:
+		return
+
+	time_since_shot = 0.0
+	time_since_last_shot = 0.0
+
+	# Create raycast for melee hit detection
+	var camera_pos = camera.global_position
+	var camera_forward = -camera.global_transform.basis.z
+	var melee_range = current_stats.effective_range  # Use effective_range for melee range
+
+	var space_state = get_world_3d().direct_space_state
+	var ray_query = PhysicsRayQueryParameters3D.create(
+		camera_pos,
+		camera_pos + camera_forward * melee_range
+	)
+
+	var player_node = camera.get_parent()
+	if player_node:
+		ray_query.exclude = [player_node]
+	ray_query.collision_mask = 1
+
+	var result = space_state.intersect_ray(ray_query)
+
+	if result:
+		var hit_point = result.position
+		var collider = result.collider
+
+		# Check if this is a headshot
+		var is_headshot = false
+		if collider.has_meta("is_headshot_area"):
+			is_headshot = true
+			# Get the actual entity (parent of headshot area)
+			collider = collider.get_parent()
+
+		# Get the target path for RPC
+		var target_path = collider.get_path()
+
+		# Get shooter ID
+		var shooter_id = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+
+		# Get weapon name
+		var wpn_name = weapon_config.weapon_name if weapon_config else "Knife"
+
+		# Apply damage through hit validation system
+		if player_node and player_node.has_method("request_hit_validation"):
+			player_node.request_hit_validation.rpc_id(1,
+				target_path,
+				current_stats.damage,
+				shooter_id,
+				current_stats.armor_damage_mult,
+				current_stats.health_damage_mult,
+				is_headshot,
+				wpn_name
+			)
+
+			print("Melee Hit: ", collider.name, " Damage: ", current_stats.damage, " Headshot: ", is_headshot)
+
+func _melee_attack_charged(charge_time: float):
+	"""Perform a charged melee attack with damage based on charge time"""
+	# Check attack rate
+	if time_since_shot < current_stats.fire_rate:
+		return
+
+	time_since_shot = 0.0
+	time_since_last_shot = 0.0
+
+	# Calculate damage based on charge time (linear interpolation)
+	var charge_percent = charge_time / MAX_CHARGE_TIME
+	var charged_damage = lerp(MIN_CHARGE_DAMAGE, MAX_CHARGE_DAMAGE, charge_percent)
+
+	print("[CHARGED ATTACK] Charge time: ", charge_time, "s (", charge_percent * 100, "%) | Damage: ", charged_damage)
+
+	# Create raycast for melee hit detection
+	var camera_pos = camera.global_position
+	var camera_forward = -camera.global_transform.basis.z
+	var melee_range = current_stats.effective_range  # Use effective_range for melee range
+
+	var space_state = get_world_3d().direct_space_state
+	var ray_query = PhysicsRayQueryParameters3D.create(
+		camera_pos,
+		camera_pos + camera_forward * melee_range
+	)
+
+	var player_node = camera.get_parent()
+	if player_node:
+		ray_query.exclude = [player_node]
+	ray_query.collision_mask = 1
+
+	var result = space_state.intersect_ray(ray_query)
+
+	if result:
+		var hit_point = result.position
+		var collider = result.collider
+
+		# Check if this is a headshot
+		var is_headshot = false
+		if collider.has_meta("is_headshot_area"):
+			is_headshot = true
+			# Get the actual entity (parent of headshot area)
+			collider = collider.get_parent()
+
+		# Get the target path for RPC
+		var target_path = collider.get_path()
+
+		# Get shooter ID
+		var shooter_id = multiplayer.get_unique_id() if multiplayer.has_multiplayer_peer() else 1
+
+		# Get weapon name
+		var wpn_name = weapon_config.weapon_name if weapon_config else "Knife"
+
+		# Apply damage through hit validation system
+		if player_node and player_node.has_method("request_hit_validation"):
+			player_node.request_hit_validation.rpc_id(1,
+				target_path,
+				charged_damage,  # Use charged damage instead of base damage
+				shooter_id,
+				current_stats.armor_damage_mult,
+				current_stats.health_damage_mult,
+				is_headshot,
+				wpn_name
+			)
+
+			print("Charged Melee Hit: ", collider.name, " Damage: ", charged_damage, " Headshot: ", is_headshot)
+
+func is_blocking_sprint() -> bool:
+	"""Returns true if weapon is blocking sprint (e.g., charging attack, deflecting)"""
+	return is_charging_attack or is_deflecting
 
 func _spawn_tracer(muzzle_pos: Vector3, direction: Vector3):
 	"""Spawn a visual tracer projectile from muzzle with same physics as bullet"""
@@ -1352,7 +1602,9 @@ func _update_spread(delta):
 
 func _update_hud():
 	if ammo_count_label:
-		if is_reloading:
+		if current_stats.fire_type == "MELEE":
+			ammo_count_label.text = "MELEE"
+		elif is_reloading:
 			ammo_count_label.text = "RELOADING..."
 		else:
 			ammo_count_label.text = "%d / %d" % [current_ammo, current_stats.mag_capacity]

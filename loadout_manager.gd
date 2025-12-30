@@ -17,18 +17,29 @@ const ALL_PRIMARY_WEAPONS = [
 	"Mac"  # SMGs
 ]
 
-const SIDEARM_WEAPONS = ["Revolver", "Cappa"] #"Pistol"
+const SIDEARM_WEAPONS = ["Revolver", "Cappa", "Double Barrel", "Deagle", "Auto Pistol", "Burst Pistol"] #"Pistol"
+
+const MELEE_WEAPONS = ["Knife", "Katana"]
 
 # Available abilities (only implemented ones)
 const TACTICAL_ABILITIES = [
 	"Stim",
-	"Phase"
+	"Phase",
+	"Flash Grenade"
+]
+
+const LETHAL_ABILITIES = [
+	"Grenade",
+	"Molotov",
+	"Sticky Grenade",
+	"Throwing Knife"
 ]
 
 const MOVEMENT_ABILITIES = [
 	"None",
 	"Double Jump",
-	"Dash"
+	"Dash",
+	"Jetpack"
 ]
 
 const ARMOR_VESTS = [
@@ -68,7 +79,8 @@ func _get_default_loadout() -> Dictionary:
 	# Get default attachments for each weapon
 	var slot1_config = WeaponDefaults.create_default_config("Test AR-15")
 	var slot2_config = WeaponDefaults.create_default_config("Pump Shotgun")
-	var slot3_config = WeaponDefaults.create_default_config("Pistol")
+	var slot3_config = WeaponDefaults.create_default_config("Revolver")
+	var slot4_config = WeaponDefaults.create_default_config("Knife")
 
 	return {
 		"weapons": {
@@ -83,12 +95,18 @@ func _get_default_loadout() -> Dictionary:
 				"cosmetics": {}
 			},
 			"slot_3": {
-				"base_weapon": "Pistol",
+				"base_weapon": "Revolver",
 				"attachments": slot3_config.equipped_attachments.duplicate() if slot3_config else {},
+				"cosmetics": {}
+			},
+			"slot_4": {
+				"base_weapon": "Knife",
+				"attachments": slot4_config.equipped_attachments.duplicate() if slot4_config else {},
 				"cosmetics": {}
 			}
 		},
 		"tactical_ability": "Stim",
+		"lethal_ability": "Grenade",
 		"movement_ability": "Double Jump",
 		"armor_vest": "standard"
 	}
@@ -123,6 +141,13 @@ func set_tactical_ability(ability: String):
 		current_loadout.tactical_ability = ability
 		save_loadout()
 		print("Set tactical ability: ", ability)
+
+func set_lethal_ability(ability: String):
+	"""Set lethal ability"""
+	if ability in LETHAL_ABILITIES:
+		current_loadout.lethal_ability = ability
+		save_loadout()
+		print("Set lethal ability: ", ability)
 
 func set_movement_ability(ability: String):
 	"""Set movement ability"""
@@ -309,7 +334,9 @@ func get_weapon_config_for_slot(slot: int) -> WeaponConfig:
 	# Modular weapons that ALWAYS use BaseWeapon system (even with no attachments)
 	var modular_weapons = [
 		"Test AR-15", "AK-47", "M4A1", "Scorpion", "Pump Shotgun", "SPR", "QBZ", "LMG", "DMR", "Striker",
-		"Mac", "Rapid Shotgun", "Heavy Sniper"
+		"Mac", "Rapid Shotgun", "Heavy Sniper",
+		"Revolver", "Cappa", "Double Barrel", "Deagle", "Auto Pistol", "Burst Pistol", # Sidearms
+		"Knife", "Katana"  # Melee
 		]
 	var is_modular = weapon_name in modular_weapons
 
@@ -395,6 +422,19 @@ func load_loadout():
 			loadouts = loaded_data.get("loadouts", [])
 			active_loadout_index = loaded_data.get("active_loadout_index", 0)
 			next_loadout_id = loaded_data.get("next_loadout_id", 1)
+
+			# Ensure all loadouts have slot_4 (melee)
+			for loadout in loadouts:
+				if not loadout.get("weapons", {}).has("slot_4"):
+					var slot4_config = WeaponDefaults.create_default_config("Knife")
+					loadout["weapons"]["slot_4"] = {
+						"base_weapon": "Knife",
+						"attachments": slot4_config.equipped_attachments.duplicate() if slot4_config else {},
+						"cosmetics": {}
+					}
+					print("Added slot_4 (Knife) to existing loadout: ", loadout.get("name", "Unknown"))
+
+			save_loadout()  # Save the updated loadouts
 			print("Loaded v2 loadout format with ", loadouts.size(), " loadouts")
 		elif loaded_data.has("weapons"):
 			# Old format (v1) - migrate
@@ -433,10 +473,15 @@ func _migrate_from_v1(old_data: Dictionary):
 		migrated_loadout["tactical_ability"] = "Stim"
 		print("Migrated old tactical ability '", old_tactical, "' to Stim")
 
-	# Clean up old slot_4 if it exists
-	if migrated_loadout.get("weapons", {}).has("slot_4"):
-		migrated_loadout["weapons"].erase("slot_4")
-		print("Removed old slot_4 from loadout")
+	# Add slot_4 (melee) if it doesn't exist
+	if not migrated_loadout.get("weapons", {}).has("slot_4"):
+		var slot4_config = WeaponDefaults.create_default_config("Knife")
+		migrated_loadout["weapons"]["slot_4"] = {
+			"base_weapon": "Knife",
+			"attachments": slot4_config.equipped_attachments.duplicate() if slot4_config else {},
+			"cosmetics": {}
+		}
+		print("Added slot_4 (Knife) to migrated loadout")
 
 	# Migrate old weapon format (string) to new format (dictionary)
 	for slot_key in ["slot_1", "slot_2", "slot_3"]:

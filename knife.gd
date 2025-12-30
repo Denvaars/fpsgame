@@ -96,8 +96,26 @@ func attack():
 		var hit_point = raycast.get_collision_point()
 		var collider = raycast.get_collider()
 
-		# TODO: Apply damage to collider if it has health
-		print("Melee Hit: ", collider.name, " at ", hit_point)
+		# Apply damage through player's hit validation system
+		var player_node = camera.get_parent()
+		if player_node and player_node.has_method("request_hit_validation"):
+			# Check if this is a headshot
+			var is_headshot = false
+			if collider.has_meta("is_headshot_area"):
+				is_headshot = true
+				# Get the actual entity (parent of headshot area)
+				collider = collider.get_parent()
+
+			# Get the target path for RPC
+			var target_path = collider.get_path()
+
+			# Get shooter ID
+			var shooter_id = multiplayer.get_unique_id()
+
+			# Call hit validation on server with melee damage
+			player_node.request_hit_validation.rpc_id(1, target_path, DAMAGE, shooter_id, 1.0, 1.0, is_headshot, WEAPON_NAME)
+
+			print("Melee Hit: ", collider.name, " Damage: ", DAMAGE, " Headshot: ", is_headshot)
 
 	# Return to hold position
 	await get_tree().create_timer(0.15).timeout

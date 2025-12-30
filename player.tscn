@@ -1,8 +1,9 @@
-[gd_scene load_steps=9 format=3 uid="uid://c5qywbxnf72gf"]
+[gd_scene load_steps=10 format=3 uid="uid://c5qywbxnf72gf"]
 
 [ext_resource type="Script" uid="uid://8et27umeberh" path="res://player.gd" id="1_player"]
 [ext_resource type="PackedScene" uid="uid://pause_menu_001" path="res://pause_menu.tscn" id="4_pause_menu"]
 [ext_resource type="PackedScene" path="res://pistol.tscn" id="4_pistol"]
+[ext_resource type="PackedScene" uid="uid://kill_feed_001" path="res://kill_feed.tscn" id="5_kill_feed"]
 [ext_resource type="PackedScene" path="res://knife.tscn" id="5_knife"]
 
 [sub_resource type="SceneReplicationConfig" id="SceneReplicationConfig_1"]
@@ -503,6 +504,8 @@ anchor_right = 1.0
 anchor_bottom = 1.0
 grow_horizontal = 2
 grow_vertical = 2
+
+[node name="KillFeed" parent="Camera3D/UI" instance=ExtResource("5_kill_feed")]
 
 [node name="Pistol" parent="Camera3D" instance=ExtResource("4_pistol")]
 

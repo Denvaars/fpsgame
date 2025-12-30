@@ -13,6 +13,8 @@ var can_pickup = true
 var weapon_model_node: Node3D = null
 var attachment_config: Dictionary = {}  # Store equipped attachments
 var cosmetic_config: Dictionary = {}  # Store cosmetics (materials, etc.)
+var network_id: int = -1  # Unique network ID for multiplayer sync
+var being_processed: bool = false  # Flag to prevent double-pickup
 
 # Map weapon types to their scene files (all primary weapons use base_weapon.tscn)
 const WEAPON_SCENES = {
@@ -29,9 +31,15 @@ const WEAPON_SCENES = {
 	"pump_shotgun": "res://base_weapon.tscn",
 	"striker": "res://base_weapon.tscn",
 	"revolver": "res://base_weapon.tscn",
+	"double_barrel": "res://base_weapon.tscn",
 	"rapid_shotgun": "res://base_weapon.tscn",
 	"scorpion": "res://base_weapon.tscn",
 	"mac": "res://base_weapon.tscn",
+	# Modular sidearms
+	"cappa": "res://base_weapon.tscn",
+	"deagle": "res://base_weapon.tscn",
+	"auto_pistol": "res://base_weapon.tscn",
+	"burst_pistol": "res://base_weapon.tscn",
 	# Legacy weapons (sidearms)
 	"pistol": "res://pistol.tscn",
 	"knife": "res://knife.tscn"
@@ -63,7 +71,8 @@ func update_weapon_model():
 			# Only include weapons that actually use base_weapon.tscn
 			var modular_weapons = [
 				"test_ar15", "m4a1", "pump_shotgun", "spr", "qbz", "lmg", "dmr",
-				"striker", "scorpion", "mac", "rapid_shotgun", "heavy_sniper", "revolver"
+				"striker", "scorpion", "mac", "rapid_shotgun", "heavy_sniper", "cappa", "revolver", 
+				"double_barrel", "deagle", "auto_pistol", "burst_pistol"
 				]
 			if weapon_type in modular_weapons:
 				# Get weapon name from type
@@ -72,6 +81,11 @@ func update_weapon_model():
 					"test_ar15": weapon_name = "Test AR-15"
 					"m4a1": weapon_name = "M4A1"
 					"revolver": weapon_name = "Revolver"
+					"cappa": weapon_name = "Cappa"
+					"deagle": weapon_name = "Deagle"
+					"auto_pistol": weapon_name = "Auto Pistol"
+					"burst_pistol": weapon_name = "Burst Pistol"
+					"double_barrel": weapon_name = "Double Barrel"
 					"pump_shotgun": weapon_name = "Pump Shotgun"
 					"rapid_shotgun": weapon_name = "Rapid Shotgun"
 					"spr": weapon_name = "SPR"
@@ -132,3 +146,15 @@ func get_attachment_config() -> Dictionary:
 
 func get_cosmetic_config() -> Dictionary:
 	return cosmetic_config
+
+func set_network_id(id: int):
+	network_id = id
+
+func get_network_id() -> int:
+	return network_id
+
+func is_being_processed() -> bool:
+	return being_processed
+
+func mark_being_processed():
+	being_processed = true

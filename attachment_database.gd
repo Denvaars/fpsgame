@@ -275,6 +275,20 @@ func _create_hopup_attachments():
 		"vertical_recoil": {"type": "multiplicative", "value": 1.1}
 	}
 	attachments[rapid_fire.attachment_id] = rapid_fire
+	
+	var burst_fire = AttachmentData.new()
+	burst_fire.attachment_id = "hopup_burst_fire"
+	burst_fire.attachment_name = "Burst Fire"
+	burst_fire.attachment_slot = "hop_up"
+	burst_fire.description = "Burst Module."
+	burst_fire.stat_modifiers = {
+		"fire_type": {"type": "override", "value": "BURST"},
+		"fire_rate": {"type": "multiplicative", "value": 3.0},
+		"vertical_recoil": {"type": "multiplicative", "value": 0.5},
+		"horizontal_recoil": {"type": "multiplicative", "value": 0.35},
+		"damage": {"type": "multiplicative", "value": 1.25}
+	}
+	attachments[burst_fire.attachment_id] = burst_fire
 #endregion
 
 #region OPTIC ATTACHMENTS

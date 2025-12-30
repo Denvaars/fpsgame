@@ -336,6 +336,7 @@ static func create_test_ar15_config() -> WeaponConfig:
 	stats.fire_type = "FULL_AUTO"
 	stats.burst_count = 3
 	stats.fire_mode = "FULL_AUTO"
+	stats.burst_fire_rate = 0.05
 
 	# Ballistics
 	stats.bullet_velocity = 500.0
@@ -987,6 +988,88 @@ static func create_revolver_config() -> WeaponConfig:
 
 	return config
 
+static func create_double_barrel_config() -> WeaponConfig:
+	var config = WeaponConfig.new()
+
+	config.weapon_id = "double_barrel"
+	config.weapon_name = "Double Barrel"
+	config.base_mesh_path = "res://models/Base/revolver.glb"  # Placeholder
+
+	var stats = WeaponStats.new()
+
+	# Core firing - Semi-auto, powerful handgun
+	stats.damage = 113.0  # High damage per shot
+	stats.fire_rate = 0.125  # Fast fire rate when hipfiring
+	stats.ads_fire_rate_mult = 1.6
+	stats.fire_type = "SEMI_AUTO"
+	stats.burst_count = 1
+	stats.fire_mode = "SEMI_AUTO"
+
+	# Ballistics - Pistol ballistics
+	stats.bullet_velocity = 350.0  # Slower than rifles
+	stats.bullet_drop = 12.0
+	stats.effective_range = 5.0  # Medium range sidearm
+	stats.damage_falloff_rate = 3.5
+	stats.damage_falloff_minimum = 0.25
+	stats.headshot_mult = 2.0  # High headshot multiplier
+
+	stats.pellet_count = 8  # 8 bullet per shot
+
+	# Accuracy - Moderate hipfire inaccuracy, perfect when ADS
+	stats.spread_growth_rate = 0.015  # Builds up spread when spamming
+	stats.spread_recovery_rate = 1.5  # Recovers quickly between shots
+	stats.max_spread = 0.12
+	stats.base_spread = 0.1 # Inherent hipfire inaccuracy (ADS removes this for perfect accuracy)
+
+	# Recoil - Heavy kick
+	stats.vertical_recoil = 0.12
+	stats.horizontal_recoil = 0.05
+	stats.recoil_randomness = 0.4
+	stats.recoil_recovery_speed = 5.0
+	stats.crouch_recoil_mult = 0.8
+
+	# Handling - Quick sidearm
+	stats.ads_speed = 18.0  # Fast ADS for a pistol
+	stats.sprint_to_fire_time = 0.15
+	stats.weapon_swap_speed = 0.35
+	stats.reload_time = 1.8
+
+	# Mobility - Lightweight sidearm
+	stats.movement_speed_mult = 1.15  # Faster movement with pistol
+	stats.ads_movement_speed_mult = 0.75
+
+	stats.mag_capacity = 2 
+	stats.reload_type = "MAG"
+	stats.ammo_type = ".357"
+
+	# Muzzle
+	stats.muzzle_flash_size = 1.2
+	stats.muzzle_sound_radius = 60.0
+
+	# Optics
+	stats.ads_zoom = 65.0
+
+	config.base_stats = stats
+
+	# Initialize sockets - pistols have limited attachment slots
+	config.initialize_sockets(["ammo_type"])
+	config.initialize_default_attachments()
+
+	# Define allowed attachments per slot (pistol-specific)
+	config.allowed_attachments = {
+		# Muzzle: Standard pistol muzzles
+		"muzzle": [
+			"muzzle_none",
+			"suppressor"
+		],
+		# Other slots unrestricted for now
+	}
+
+	# Add default attachments (all slots must have an attachment)
+
+
+	return config
+
 static func create_cappa_config() -> WeaponConfig:
 	var config = WeaponConfig.new()
 
@@ -1071,6 +1154,281 @@ static func create_cappa_config() -> WeaponConfig:
 			"suppressor"
 		],
 		# Other slots unrestricted for now
+	}
+
+	# Add default attachments (all slots must have an attachment)
+	config.equipped_attachments["muzzle"] = "muzzle_none"
+	config.equipped_attachments["barrel"] = "barrel_standard"
+	config.equipped_attachments["optic"] = "optic_red_dot"
+	config.equipped_attachments["magazine"] = "clip_standard"
+	config.equipped_attachments["hop_up"] = "hopup_standard"
+	config.equipped_attachments["ammo_type"] = "ammo_standard"
+
+	return config
+
+static func create_deagle_config() -> WeaponConfig:
+	var config = WeaponConfig.new()
+
+	config.weapon_id = "deagle"
+	config.weapon_name = "Deagle"
+	config.base_mesh_path = "res://models/Base/pump_shotgun.glb"  # Placeholder
+
+	var stats = WeaponStats.new()
+
+	# Core firing - Semi-auto, powerful handgun
+	stats.damage = 67.0  # High damage per shot
+	stats.fire_rate = 0.325  # Fast fire rate when hipfiring
+	stats.fire_type = "SEMI_AUTO"
+	stats.burst_count = 1
+	stats.fire_mode = "SEMI_AUTO"
+
+	# Ballistics - Pistol ballistics
+	stats.bullet_velocity = 350.0  # Slower than rifles
+	stats.bullet_drop = 12.0
+	stats.effective_range = 15.0  # Medium range sidearm
+	stats.damage_falloff_rate = 3.5
+	stats.damage_falloff_minimum = 0.3
+	stats.headshot_mult = 2.0 # High headshot multiplier
+
+	# Pellet system - Single bullet (not a shotgun)
+	stats.pellet_count = 1  # Single bullet per shot
+
+	# Accuracy - Moderate hipfire inaccuracy, perfect when ADS
+	stats.spread_growth_rate = 0.015  # Builds up spread when spamming
+	stats.spread_recovery_rate = 1.5  # Recovers quickly between shots
+	stats.max_spread = 0.12
+	stats.base_spread = 0.05  # Inherent hipfire inaccuracy (ADS removes this for perfect accuracy)
+
+	# Recoil - Heavy kick
+	stats.vertical_recoil = 0.1
+	stats.horizontal_recoil = 0.01
+	stats.recoil_randomness = 0.4
+	stats.recoil_recovery_speed = 5.0
+	stats.crouch_recoil_mult = 0.7
+
+	# Handling - Quick sidearm
+	stats.ads_speed = 18.0  # Fast ADS for a pistol
+	stats.sprint_to_fire_time = 0.15
+	stats.weapon_swap_speed = 0.35
+	stats.reload_time = 2.2
+
+	# Mobility - Lightweight sidearm
+	stats.movement_speed_mult = 1.15  # Faster movement with pistol
+	stats.ads_movement_speed_mult = 0.75
+
+	# Magazine - Revolver cylinder
+	stats.mag_capacity = 15  # Classic 6-shot revolver
+	stats.reload_type = "MAG"
+	stats.ammo_type = ".357"
+
+	# Muzzle
+	stats.muzzle_flash_size = 1.2
+	stats.muzzle_sound_radius = 60.0
+
+	# Optics
+	stats.ads_zoom = 65.0
+
+	config.base_stats = stats
+
+	# Initialize sockets - pistols have limited attachment slots
+	config.initialize_sockets(["muzzle", "barrel", "optic", "magazine", "hop_up", "ammo_type"])
+	config.initialize_default_attachments()
+
+	# Define allowed attachments per slot (pistol-specific)
+	config.allowed_attachments = {
+		# Magazine: Pistols use clips
+		"magazine": [
+			"mag_standard",
+			"mag_speed",
+			"mag_compact",
+			"mag_drum",
+			"mag_extended"
+		],
+		# Muzzle: Standard pistol muzzles
+		"muzzle": [
+			"muzzle_none",
+			"suppressor"
+		],
+		# Other slots unrestricted for now
+	}
+
+	# Add default attachments (all slots must have an attachment)
+	config.equipped_attachments["muzzle"] = "muzzle_none"
+	config.equipped_attachments["barrel"] = "barrel_standard"
+	config.equipped_attachments["optic"] = "optic_red_dot"
+	config.equipped_attachments["magazine"] = "clip_standard"
+	config.equipped_attachments["hop_up"] = "hopup_standard"
+	config.equipped_attachments["ammo_type"] = "ammo_standard"
+
+	return config
+	
+static func create_auto_pistol_config() -> WeaponConfig:
+	var config = WeaponConfig.new()
+
+	config.weapon_id = "auto_pistol"
+	config.weapon_name = "Auto Pistol"
+	config.base_mesh_path = "res://models/Base/pump_shotgun.glb"  # Placeholder
+
+	var stats = WeaponStats.new()
+
+	stats.damage = 20.0  
+	stats.fire_rate = 0.0825  
+	stats.fire_type = "FULL_AUTO"
+	stats.burst_count = 1
+	stats.fire_mode = "FULL_AUTO"
+
+	# Ballistics - Pistol ballistics
+	stats.bullet_velocity = 350.0  # Slower than rifles
+	stats.bullet_drop = 12.0
+	stats.effective_range = 15.0  # Medium range sidearm
+	stats.damage_falloff_rate = 3.5
+	stats.damage_falloff_minimum = 0.3
+	stats.headshot_mult = 2.0 # High headshot multiplier
+
+	# Pellet system - Single bullet (not a shotgun)
+	stats.pellet_count = 1  # Single bullet per shot
+
+	# Accuracy - Moderate hipfire inaccuracy, perfect when ADS
+	stats.spread_growth_rate = 0.015  # Builds up spread when spamming
+	stats.spread_recovery_rate = 1.5  # Recovers quickly between shots
+	stats.max_spread = 0.12
+	stats.base_spread = 0.05  # Inherent hipfire inaccuracy (ADS removes this for perfect accuracy)
+
+	# Recoil - Heavy kick
+	stats.vertical_recoil = 0.02
+	stats.horizontal_recoil = 0.005
+	stats.recoil_randomness = 0.4
+	stats.recoil_recovery_speed = 5.0
+	stats.crouch_recoil_mult = 0.7
+
+	# Handling - Quick sidearm
+	stats.ads_speed = 18.0  # Fast ADS for a pistol
+	stats.sprint_to_fire_time = 0.15
+	stats.weapon_swap_speed = 0.35
+	stats.reload_time = 2.2
+
+	# Mobility - Lightweight sidearm
+	stats.movement_speed_mult = 1.15  # Faster movement with pistol
+	stats.ads_movement_speed_mult = 0.75
+
+	# Magazine - Revolver cylinder
+	stats.mag_capacity = 30  # Classic 6-shot revolver
+	stats.reload_type = "MAG"
+	stats.ammo_type = ".357"
+
+	# Muzzle
+	stats.muzzle_flash_size = 1.2
+	stats.muzzle_sound_radius = 60.0
+
+	# Optics
+	stats.ads_zoom = 65.0
+
+	config.base_stats = stats
+
+	# Initialize sockets - pistols have limited attachment slots
+	config.initialize_sockets(["muzzle", "barrel", "optic", "magazine", "hop_up", "ammo_type"])
+	config.initialize_default_attachments()
+
+	# Define allowed attachments per slot (pistol-specific)
+	config.allowed_attachments = {
+		# Magazine: Pistols use clips
+		"magazine": [
+			"mag_standard",
+			"mag_speed",
+			"mag_compact",
+			"mag_drum",
+			"mag_extended"
+		],
+	}
+
+	# Add default attachments (all slots must have an attachment)
+	config.equipped_attachments["muzzle"] = "muzzle_none"
+	config.equipped_attachments["barrel"] = "barrel_standard"
+	config.equipped_attachments["optic"] = "optic_red_dot"
+	config.equipped_attachments["magazine"] = "clip_standard"
+	config.equipped_attachments["hop_up"] = "hopup_standard"
+	config.equipped_attachments["ammo_type"] = "ammo_standard"
+
+	return config
+
+static func create_burst_pistol_config() -> WeaponConfig:
+	var config = WeaponConfig.new()
+
+	config.weapon_id = "burst_pistol"
+	config.weapon_name = "Burst Pistol"
+	config.base_mesh_path = "res://models/Base/pump_shotgun.glb"  # Placeholder
+
+	var stats = WeaponStats.new()
+
+	stats.damage = 20.0  
+	stats.fire_rate = 0.1  
+	stats.fire_type = "BURST"
+	stats.burst_count = 3
+	stats.fire_mode = "BURST"
+	stats.burst_fire_rate = 0.05
+
+	# Ballistics - Pistol ballistics
+	stats.bullet_velocity = 350.0  # Slower than rifles
+	stats.bullet_drop = 12.0
+	stats.effective_range = 15.0  # Medium range sidearm
+	stats.damage_falloff_rate = 3.5
+	stats.damage_falloff_minimum = 0.3
+	stats.headshot_mult = 2.0 # High headshot multiplier
+
+	# Pellet system - Single bullet (not a shotgun)
+	stats.pellet_count = 1  # Single bullet per shot
+
+	# Accuracy - Moderate hipfire inaccuracy, perfect when ADS
+	stats.spread_growth_rate = 0.015  # Builds up spread when spamming
+	stats.spread_recovery_rate = 1.5  # Recovers quickly between shots
+	stats.max_spread = 0.12
+	stats.base_spread = 0.05  # Inherent hipfire inaccuracy (ADS removes this for perfect accuracy)
+
+	# Recoil - Heavy kick
+	stats.vertical_recoil = 0.02
+	stats.horizontal_recoil = 0.005
+	stats.recoil_randomness = 0.4
+	stats.recoil_recovery_speed = 5.0
+	stats.crouch_recoil_mult = 0.7
+
+	# Handling - Quick sidearm
+	stats.ads_speed = 18.0  # Fast ADS for a pistol
+	stats.sprint_to_fire_time = 0.15
+	stats.weapon_swap_speed = 0.35
+	stats.reload_time = 2.2
+
+	# Mobility - Lightweight sidearm
+	stats.movement_speed_mult = 1.15  # Faster movement with pistol
+	stats.ads_movement_speed_mult = 0.75
+
+	# Magazine - Revolver cylinder
+	stats.mag_capacity = 21
+	stats.reload_type = "MAG"
+	stats.ammo_type = ".357"
+
+	# Muzzle
+	stats.muzzle_flash_size = 1.2
+	stats.muzzle_sound_radius = 60.0
+
+	# Optics
+	stats.ads_zoom = 65.0
+
+	config.base_stats = stats
+
+	# Initialize sockets - pistols have limited attachment slots
+	config.initialize_sockets(["muzzle", "barrel", "optic", "magazine", "hop_up", "ammo_type"])
+	config.initialize_default_attachments()
+
+	# Define allowed attachments per slot (pistol-specific)
+	config.allowed_attachments = {
+		# Magazine: Pistols use clips
+		"magazine": [
+			"mag_standard",
+			"mag_speed",
+			"mag_compact",
+			"mag_drum",
+			"mag_extended"
+		],
 	}
 
 	# Add default attachments (all slots must have an attachment)
@@ -1350,8 +1708,9 @@ static func create_dmr_config() -> WeaponConfig:
 	stats.damage = 55.0  # Very high damage
 	stats.fire_rate = 0.4  # Slow bolt-action
 	stats.fire_type = "SEMI_AUTO"
-	stats.burst_count = 1
+	stats.burst_count = 2
 	stats.fire_mode = "SEMI_AUTO"
+	stats.burst_fire_rate = 0.1
 
 	# Ballistics - Long range precision
 	stats.bullet_velocity = 1200.0  # Very fast bullet
@@ -1428,10 +1787,160 @@ static func create_dmr_config() -> WeaponConfig:
 		"ammo_type": ""
 	}
 
+	config.attachment_stat_overrides = {
+		# High-capacity magazines give fewer shells on shotguns than rifles
+		"hopup_burst_fire": {
+			"fire_type": "BURST",
+			"fire_rate": 2.0
+		},
+	}
+
 	# Set allowed attachment slots (sniper-specific - no rail or bolt, but has foregrip/underbarrel)
 	config.allowed_attachment_slots = [
 		"muzzle", "barrel", "optic", "stock", "rear_grip", "foregrip", "underbarrel", "magazine", "hop_up", "ammo_type"
 	]
+
+	return config
+
+## Create default Knife configuration (Melee Weapon)
+static func create_knife_config() -> WeaponConfig:
+	var config = WeaponConfig.new()
+
+	config.weapon_id = "knife"
+	config.weapon_name = "Knife"
+	config.base_mesh_path = ""  # No model yet - can be added later
+
+	# Create base stats
+	var stats = WeaponStats.new()
+
+	# Core melee stats
+	stats.damage = 58.0  # Base melee damage (quick attack)
+	stats.fire_rate = 0.35  # Attack rate (faster - ~2.86 attacks per second)
+	stats.fire_type = "MELEE"  # Special melee type
+	stats.fire_mode = "MELEE"
+
+	# No ballistics for melee
+	stats.bullet_velocity = 0.0
+	stats.bullet_drop = 0.0
+	stats.effective_range = 2.0  # Melee range
+	stats.damage_falloff_rate = 0.0
+	stats.damage_falloff_minimum = 1.0
+	stats.headshot_mult = 1.5  # Melee headshot bonus
+	stats.armor_damage_mult = 1.0
+	stats.health_damage_mult = 1.0
+
+	# No spread/accuracy for melee
+	stats.spread_growth_rate = 0.0
+	stats.spread_recovery_rate = 0.0
+	stats.max_spread = 0.0
+	stats.base_spread = 0.0
+
+	# No recoil for melee
+	stats.vertical_recoil = 0.0
+	stats.horizontal_recoil = 0.0
+	stats.recoil_randomness = 0.0
+	stats.recoil_recovery_speed = 0.0
+	stats.crouch_recoil_mult = 1.0
+
+	# Handling - Fast melee weapon
+	stats.ads_speed = 0.0  # No ADS for melee
+	stats.sprint_to_fire_time = 0.1  # Very fast
+	stats.weapon_swap_speed = 0.2  # Fast swap
+	stats.reload_time = 0.0  # No reload
+
+	# Mobility - Very mobile
+	stats.movement_speed_mult = 1.1  # Faster with knife
+	stats.ads_movement_speed_mult = 1.0
+
+	# Magazine - No ammo
+	stats.mag_capacity = 0
+	stats.reload_type = "NONE"
+	stats.ammo_type = "MELEE"
+
+	# Muzzle - No effects
+	stats.muzzle_flash_size = 0.0
+	stats.muzzle_sound_radius = 5.0  # Quiet melee
+
+	# Optics
+	stats.ads_zoom = 70.0  # No zoom
+
+	config.base_stats = stats
+
+	# No attachment sockets for melee weapon
+	config.attachment_sockets = {}
+	config.equipped_attachments = {}
+	config.allowed_attachment_slots = []
+
+	return config
+
+## Create default Katana configuration (Melee Weapon with Deflection)
+static func create_katana_config() -> WeaponConfig:
+	var config = WeaponConfig.new()
+
+	config.weapon_id = "katana"
+	config.weapon_name = "Katana"
+	config.base_mesh_path = ""  # No model yet - can be added later
+
+	# Create base stats
+	var stats = WeaponStats.new()
+
+	# Core melee stats
+	stats.damage = 75.0  # Higher base damage than knife
+	stats.fire_rate = 0.45  # Slower than knife
+	stats.fire_type = "MELEE"  # Special melee type
+	stats.fire_mode = "MELEE"
+
+	# No ballistics for melee
+	stats.bullet_velocity = 0.0
+	stats.bullet_drop = 0.0
+	stats.effective_range = 2.5  # Slightly longer range than knife
+	stats.damage_falloff_rate = 0.0
+	stats.damage_falloff_minimum = 1.0
+	stats.headshot_mult = 2.0  # Higher headshot multiplier
+	stats.armor_damage_mult = 1.0
+	stats.health_damage_mult = 1.0
+
+	# No spread/accuracy for melee
+	stats.spread_growth_rate = 0.0
+	stats.spread_recovery_rate = 0.0
+	stats.max_spread = 0.0
+	stats.base_spread = 0.0
+
+	# No recoil for melee
+	stats.vertical_recoil = 0.0
+	stats.horizontal_recoil = 0.0
+	stats.recoil_randomness = 0.0
+	stats.recoil_recovery_speed = 0.0
+	stats.crouch_recoil_mult = 1.0
+
+	# Handling - Balanced melee weapon
+	stats.ads_speed = 0.0  # No ADS for melee
+	stats.sprint_to_fire_time = 0.15
+	stats.weapon_swap_speed = 0.25
+	stats.reload_time = 0.0  # No reload
+
+	# Mobility - Slightly faster than normal
+	stats.movement_speed_mult = 1.05
+	stats.ads_movement_speed_mult = 1.0
+
+	# Magazine - No ammo
+	stats.mag_capacity = 0
+	stats.reload_type = "NONE"
+	stats.ammo_type = "MELEE"
+
+	# Muzzle - No effects
+	stats.muzzle_flash_size = 0.0
+	stats.muzzle_sound_radius = 5.0
+
+	# Optics
+	stats.ads_zoom = 70.0  # No zoom
+
+	config.base_stats = stats
+
+	# No attachment sockets for melee weapon
+	config.attachment_sockets = {}
+	config.equipped_attachments = {}
+	config.allowed_attachment_slots = []
 
 	return config
 
@@ -1468,8 +1977,20 @@ static func create_default_config(weapon_name: String) -> WeaponConfig:
 			return create_dmr_config()
 		"Revolver":
 			return create_revolver_config()
+		"Double Barrel":
+			return create_double_barrel_config()
+		"Deagle":
+			return create_deagle_config()
+		"Auto Pistol":
+			return create_auto_pistol_config()
+		"Burst Pistol":
+			return create_burst_pistol_config()
 		"Cappa":
 			return create_cappa_config()
+		"Knife":
+			return create_knife_config()
+		"Katana":
+			return create_katana_config()
 		_:
 			push_warning("No default config for: ", weapon_name)
 			return create_ar15_config()  # Fallback to AR-15

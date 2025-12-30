@@ -20,6 +20,7 @@ var ammo_type: String = ""  # Ammo type for special effects (incendiary, etc.)
 var armor_damage_mult: float = 1.0  # Damage multiplier vs armor
 var health_damage_mult: float = 1.0  # Damage multiplier vs health
 var headshot_mult: float = 2.0  # Headshot damage multiplier
+var weapon_name: String = "Unknown"  # Weapon name for kill feed
 #endregion
 
 #region CONSTANTS
@@ -42,7 +43,7 @@ func _ready():
 	collision_layer = 0  # Projectile doesn't block anything
 	collision_mask = 1  # Detect world geometry and players
 
-func setup(start_pos: Vector3, direction: Vector3, speed: float, base_damage: float, eff_range: float, falloff_rate: float, min_damage: float, drop: float, shooter_player, shooter_net_id: int, ammo_type_id: String = "", armor_mult: float = 1.0, health_mult: float = 1.0, hs_mult: float = 2.0):
+func setup(start_pos: Vector3, direction: Vector3, speed: float, base_damage: float, eff_range: float, falloff_rate: float, min_damage: float, drop: float, shooter_player, shooter_net_id: int, ammo_type_id: String = "", armor_mult: float = 1.0, health_mult: float = 1.0, hs_mult: float = 2.0, wpn_name: String = "Unknown"):
 	"""Initialize the projectile with all necessary data"""
 	global_position = start_pos
 	velocity = direction.normalized() * speed
@@ -57,6 +58,17 @@ func setup(start_pos: Vector3, direction: Vector3, speed: float, base_damage: fl
 	armor_damage_mult = armor_mult
 	health_damage_mult = health_mult
 	headshot_mult = hs_mult
+	weapon_name = wpn_name
+
+	# Hide bullet mesh for player bullets (they use tracers instead)
+	# Only show mesh for non-player shooters like turrets
+	var visual_mesh = get_node_or_null("VisualMesh")
+	if visual_mesh:
+		# If shooter is a player (in "players" group), hide the bullet mesh
+		if shooter_player and shooter_player.is_in_group("players"):
+			visual_mesh.visible = false
+		else:
+			visual_mesh.visible = true
 
 ##############################################################################
 # PHYSICS UPDATE
@@ -107,9 +119,10 @@ func _physics_process(delta):
 
 	if result:
 		# Hit something - calculate damage and apply
-		_handle_impact(result, is_headshot)
-		queue_free()
-		return
+		var should_destroy = _handle_impact(result, is_headshot)
+		if should_destroy:
+			queue_free()
+			return
 
 	# Move projectile
 	global_position += velocity * delta
@@ -126,8 +139,9 @@ func _on_body_entered(body):
 		"normal": Vector3.UP,
 		"collider": body
 	}
-	_handle_impact(result)
-	queue_free()
+	var should_destroy = _handle_impact(result)
+	if should_destroy:
+		queue_free()
 
 func _on_area_entered(area):
 	"""Handle area-based collisions"""
@@ -137,13 +151,78 @@ func _on_area_entered(area):
 			"normal": Vector3.UP,
 			"collider": area.get_parent()
 		}
-		_handle_impact(result)
-		queue_free()
+		var should_destroy = _handle_impact(result)
+		if should_destroy:
+			queue_free()
 
-func _handle_impact(result: Dictionary, is_headshot: bool = false):
+func _handle_impact(result: Dictionary, is_headshot: bool = false) -> bool:
+	"""Handle bullet impact. Returns true if bullet should be destroyed, false if it should continue (deflection)."""
 	var hit_point = result.position
 	var hit_normal = result.normal
 	var collider = result.collider
+
+	# Check for katana deflection
+	if collider.has_method("take_damage"):  # It's a player or target
+		var weapons_array = collider.get("weapons")
+		if weapons_array:
+			var current_weapon_index = collider.get("current_weapon_index")
+			if current_weapon_index != null and current_weapon_index < weapons_array.size():
+				var current_weapon = weapons_array[current_weapon_index]
+				if current_weapon and current_weapon.get("is_deflecting"):
+					# Get the deflecting player's camera direction
+					var deflector_camera = collider.get_node_or_null("Camera3D")
+					if deflector_camera:
+						# Check if bullet is coming from the front (only deflect frontal bullets)
+						var player_forward = -deflector_camera.global_transform.basis.z
+						var bullet_direction = velocity.normalized()
+						var dot_product = player_forward.dot(bullet_direction)
+
+						# Only deflect if bullet is coming from the front (negative dot product)
+						if dot_product <= 0:
+							# Bullet is being deflected!
+							print("[DEFLECTION] Bullet deflected by ", collider.name)
+							var deflect_direction = -deflector_camera.global_transform.basis.z
+
+							# Add random spread for inaccuracy (±1.5 degrees in each axis)
+							var spread_amount = 0.0262  # ~1.5 degrees in radians
+							var random_spread = Vector3(
+								randf_range(-spread_amount, spread_amount),
+								randf_range(-spread_amount, spread_amount),
+								randf_range(-spread_amount, spread_amount)
+							)
+							deflect_direction = (deflect_direction + random_spread).normalized()
+
+							var current_speed = velocity.length()
+
+							# Redirect bullet toward deflecting player's crosshair (with spread)
+							velocity = deflect_direction * current_speed
+
+							# Move bullet away from player to prevent immediate re-collision
+							global_position += deflect_direction.normalized() * 0.5
+
+							# Reset distance traveled so deflected bullets have full range
+							distance_traveled = 0.0
+
+							# Change ownership so deflected bullet can damage original shooter
+							var original_shooter = shooter_parent
+							var original_shooter_id = shooter_id
+							shooter_parent = collider
+							var new_shooter_id = collider.get("player_id")
+							shooter_id = new_shooter_id if new_shooter_id != null else 1
+
+							print("[DEFLECTION] Bullet redirected toward ", deflect_direction, " | Speed: ", current_speed)
+							print("[DEFLECTION] New owner: ", shooter_parent.name, " | Original shooter can now be damaged")
+
+							# Play deflection sound with random pitch
+							_play_deflect_sound()
+
+							# Don't despawn - bullet continues flying
+							return false
+						else:
+							# Bullet from behind - don't deflect, take damage normally
+							print("[DEFLECTION] Bullet from behind - taking damage")
+					else:
+						print("[DEFLECTION] Warning: Could not find deflector's camera")
 
 	# Calculate damage with falloff
 	var final_damage = _calculate_damage()
@@ -161,9 +240,21 @@ func _handle_impact(result: Dictionary, is_headshot: bool = false):
 		# Prevent self-damage
 		if collider != shooter_parent:
 			if shooter_parent and shooter_parent.has_method("request_hit_validation"):
+				# Multiplayer player shooter - use RPC validation
 				var target_path = collider.get_path()
 				shooter_parent.request_hit_validation.rpc_id(1, target_path, final_damage, shooter_id,
-					armor_damage_mult, health_damage_mult, is_headshot)
+					armor_damage_mult, health_damage_mult, is_headshot, weapon_name)
+			else:
+				# Non-player shooter (turret, NPC, etc.) - apply damage directly
+				# Pass shooter position for damage indicator (only for players)
+				if collider.is_in_group("players") or collider.get("is_local_player") != null:
+					# Target is a player - pass attacker position for damage indicator
+					var attacker_pos = shooter_parent.global_position if shooter_parent else global_position
+					collider.take_damage(final_damage, armor_damage_mult, health_damage_mult, attacker_pos)
+				else:
+					# Target is not a player (target, destructible, etc.) - don't pass position
+					collider.take_damage(final_damage, armor_damage_mult, health_damage_mult)
+
 			print("  → Damage applied: ", final_damage)
 
 			# Apply burn effect if incendiary ammo
@@ -174,6 +265,9 @@ func _handle_impact(result: Dictionary, is_headshot: bool = false):
 		# Hit world geometry - create bullet hole
 		print("  → Hit world geometry")
 		_create_bullet_hole(hit_point, hit_normal)
+
+	# Bullet should be destroyed in all cases except deflection
+	return true
 
 func _calculate_damage() -> float:
 	"""Calculate damage based on distance traveled (full damage within effective range)"""
@@ -230,3 +324,22 @@ func _create_bullet_hole(hit_point: Vector3, hit_normal: Vector3):
 	await get_tree().create_timer(30.0).timeout
 	if bullet_hole:
 		bullet_hole.queue_free()
+
+func _play_deflect_sound():
+	"""Play deflection sound effect with random pitch variation"""
+	var audio_player = AudioStreamPlayer3D.new()
+	var deflect_sound = load("res://sounds/deflect.mp3")
+
+	if deflect_sound:
+		audio_player.stream = deflect_sound
+		audio_player.pitch_scale = randf_range(0.9, 1.1)  # Random pitch variation ±10%
+		audio_player.global_position = global_position
+
+		get_tree().root.add_child(audio_player)
+		audio_player.play()
+
+		# Auto-cleanup after sound finishes
+		await audio_player.finished
+		audio_player.queue_free()
+	else:
+		print("[DEFLECTION] Warning: Could not load deflect.mp3 sound")

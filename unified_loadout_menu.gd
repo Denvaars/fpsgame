@@ -16,6 +16,7 @@ extends Panel
 @onready var slot1_button = $MainLayout/CustomizationPanel/VBoxContainer/SlotButtons/Slot1Button
 @onready var slot2_button = $MainLayout/CustomizationPanel/VBoxContainer/SlotButtons/Slot2Button
 @onready var slot3_button = $MainLayout/CustomizationPanel/VBoxContainer/SlotButtons/Slot3Button
+@onready var slot4_button = $MainLayout/CustomizationPanel/VBoxContainer/SlotButtons/Slot4Button
 @onready var weapon_dropdown = $MainLayout/CustomizationPanel/VBoxContainer/WeaponDropdownSection/WeaponDropdown
 
 # Attachment Dropdowns - Left Column
@@ -38,6 +39,7 @@ var bolt_dropdown: OptionButton = null
 
 # Abilities & Armor
 @onready var tactical_dropdown = $MainLayout/CustomizationPanel/VBoxContainer/TacticalSection/TacticalDropdown
+@onready var lethal_dropdown = $MainLayout/CustomizationPanel/VBoxContainer/LethalSection/LethalDropdown
 @onready var movement_dropdown = $MainLayout/CustomizationPanel/VBoxContainer/MovementSection/MovementDropdown
 @onready var armor_vest_dropdown = $MainLayout/CustomizationPanel/VBoxContainer/ArmorSection/ArmorVestDropdown
 
@@ -91,6 +93,7 @@ func _connect_signals():
 	slot1_button.pressed.connect(_on_slot_selected.bind(1))
 	slot2_button.pressed.connect(_on_slot_selected.bind(2))
 	slot3_button.pressed.connect(_on_slot_selected.bind(3))
+	slot4_button.pressed.connect(_on_slot_selected.bind(4))
 
 	# Weapon selection
 	weapon_dropdown.item_selected.connect(_on_weapon_changed)
@@ -121,6 +124,7 @@ func _connect_signals():
 
 	# Abilities & Armor
 	tactical_dropdown.item_selected.connect(_on_tactical_changed)
+	lethal_dropdown.item_selected.connect(_on_lethal_changed)
 	movement_dropdown.item_selected.connect(_on_movement_changed)
 	armor_vest_dropdown.item_selected.connect(_on_armor_vest_changed)
 
@@ -391,6 +395,7 @@ func _update_slot_button_states():
 	slot1_button.disabled = (current_weapon_slot == 1)
 	slot2_button.disabled = (current_weapon_slot == 2)
 	slot3_button.disabled = (current_weapon_slot == 3)
+	slot4_button.disabled = (current_weapon_slot == 4)
 
 func _load_weapon_slot(slot: int):
 	"""Load weapon configuration for the selected slot"""
@@ -453,7 +458,13 @@ func _populate_weapon_dropdown(slot: int):
 	var selected_index = 0
 
 	# Determine available weapons based on slot
-	var weapons = LoadoutManager.ALL_PRIMARY_WEAPONS if slot < 3 else LoadoutManager.SIDEARM_WEAPONS
+	var weapons
+	if slot < 3:
+		weapons = LoadoutManager.ALL_PRIMARY_WEAPONS
+	elif slot == 3:
+		weapons = LoadoutManager.SIDEARM_WEAPONS
+	else:  # slot == 4
+		weapons = LoadoutManager.MELEE_WEAPONS
 
 	for i in range(weapons.size()):
 		var weapon = weapons[i]
@@ -615,6 +626,17 @@ func _populate_abilities_and_armor():
 			tactical_index = i
 	tactical_dropdown.select(tactical_index)
 
+	# Lethal
+	lethal_dropdown.clear()
+	var current_lethal = LoadoutManager.current_loadout.get("lethal_ability", "Grenade")
+	var lethal_index = 0
+	for i in range(LoadoutManager.LETHAL_ABILITIES.size()):
+		var ability = LoadoutManager.LETHAL_ABILITIES[i]
+		lethal_dropdown.add_item(ability)
+		if ability == current_lethal:
+			lethal_index = i
+	lethal_dropdown.select(lethal_index)
+
 	# Movement
 	movement_dropdown.clear()
 	var current_movement = LoadoutManager.current_loadout.get("movement_ability", "Double Jump")
@@ -649,6 +671,12 @@ func _on_tactical_changed(index: int):
 	var ability = tactical_dropdown.get_item_text(index)
 	LoadoutManager.set_tactical_ability(ability)
 	print("Set tactical ability to: ", ability)
+
+func _on_lethal_changed(index: int):
+	"""Handle lethal ability change"""
+	var ability = lethal_dropdown.get_item_text(index)
+	LoadoutManager.set_lethal_ability(ability)
+	print("Set lethal ability to: ", ability)
 
 func _on_movement_changed(index: int):
 	"""Handle movement ability change"""

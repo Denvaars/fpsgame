@@ -101,6 +101,10 @@ text = "Secondary (Slot 2)"
 layout_mode = 2
 text = "Sidearm (Slot 3)"
 
+[node name="Slot4Button" type="Button" parent="MainLayout/CustomizationPanel/VBoxContainer/SlotButtons"]
+layout_mode = 2
+text = "Melee (Slot 4)"
+
 [node name="HSeparator" type="HSeparator" parent="MainLayout/CustomizationPanel/VBoxContainer"]
 layout_mode = 2
 
@@ -244,6 +248,18 @@ layout_mode = 2
 text = "Tactical:"
 
 [node name="TacticalDropdown" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/TacticalSection"]
+layout_mode = 2
+size_flags_horizontal = 3
+
+[node name="LethalSection" type="HBoxContainer" parent="MainLayout/CustomizationPanel/VBoxContainer"]
+layout_mode = 2
+
+[node name="Label" type="Label" parent="MainLayout/CustomizationPanel/VBoxContainer/LethalSection"]
+custom_minimum_size = Vector2(120, 0)
+layout_mode = 2
+text = "Lethal:"
+
+[node name="LethalDropdown" type="OptionButton" parent="MainLayout/CustomizationPanel/VBoxContainer/LethalSection"]
 layout_mode = 2
 size_flags_horizontal = 3
 
